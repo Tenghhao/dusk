@@ -707,6 +707,17 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
   }
   function asFileName(year){ return asCfg().baseName+'_'+year+'.xlsx'; }
+  function asStamp(){
+    var d=new Date(), p=function(n){ return n<10?'0'+n:''+n; };
+    return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes());
+  }
+  // iPhone / iPad 的系统「存储到文件」遇到同名文件只会另存为 (1)(2)，不会覆盖用户文件；
+  // 导出名带上日期时间，避免出现 (1)(2) 这类后缀，也便于认出最新快照。
+  function asIosNamed(){ return !!(asCaps && asCaps.ios && asMode()!=='auto'); }
+  function asExportName(year){
+    var c=asCfg();
+    return asIosNamed() ? (c.baseName+'_'+year+'_'+asStamp()+'.xlsx') : asFileName(year);
+  }
   function asYearOfHandle(h){
     var m=/_(\d{4})\.xlsx$/i.exec(h&&h.name?h.name:'');
     return m?Number(m[1]):new Date().getFullYear();
@@ -828,7 +839,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     return asDoDownload(name,buf);
   }
   function asExport(){
-    var name=asFileName(state.year), buf=D.buildYearXlsx(state.year), file=null;
+    var name=asExportName(state.year), buf=D.buildYearXlsx(state.year), file=null;
     if(asIOSWechat()) return asDownload(name,buf);
     try{ file=new File([buf],name,{type:XLSX_MIME}); }catch(err){}
     if(asMode()==='share' && asCaps.share && file){
@@ -874,25 +885,43 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       $('chooseFolder').textContent='选择文件夹 / 保存位置';
     }
     if(document.activeElement!==$('autoBase')) $('autoBase').value=c.baseName;
-    $('autoSuffix').textContent='_'+state.year+'.xlsx';
+    $('autoSuffix').textContent=asIosNamed()?('_'+state.year+'_'+asStamp()+'.xlsx'):('_'+state.year+'.xlsx');
     var st=$('autoStatus');
     st.textContent = iw
       ? ('微信内置浏览器不能保存位置：请换 Safari 打开本页（上方有「复制网址」）'
          +(c.lastTime?('　·　'+c.lastMsg+' '+c.lastTime):''))
       : ((c.lastTime?(c.lastMsg+' · '+c.lastTime):'尚未生成，有数据变化时自动生成')
          +(asNeedReauth?'（需重新授权）':'')
-         +(asCaps.ios&&m!=='auto'?'　·　iPhone 改完记录后点「保存到文件」把最新版存进「文件」App':''));
+         +(asCaps.ios&&m!=='auto'?(asIosAutoShareReady()
+             ?'　·　iPhone 打卡/保存后会自动弹出「存储到文件」面板，点「存储」即更新最新版'
+             :'　·　iPhone 改完记录后点「保存到文件」把最新版存进「文件」App'):''));
     st.style.color=c.lastOk&&!asNeedReauth?'':'var(--danger)';
     $('autoPath').textContent=(c.lastOk&&(c.fileName||c.folderLabel))?('当前文件：'+asFileName(state.year)):'';
     $('syncNow').textContent=(m==='auto')?'立即更新一次':'保存到文件 / 立即更新一次';
-    $('exportInfo').textContent='将生成 '+asFileName(state.year)+'（含 13 个工作表）。';
+    $('exportInfo').textContent = asIosNamed()
+      ? ('本次将生成 '+asExportName(state.year)+'（含 13 个工作表；iPhone 系统每次另存新文件，文件名自动带日期时间，不会出现 (1)(2)）')
+      : ('将生成 '+asFileName(state.year)+'（含 13 个工作表）。');
     if(typeof renderDevice==='function') renderDevice();
   }
-  // 包装所有写操作：改动即时落盘后自动更新 Excel（auto 档写文件，其余档更新内部镜像）
+  // iPhone / iPad 的 Safari 不允许网页在后台静默写「文件」App 里的 Excel，
+  // 但允许在用户点击的同步调用栈里唤起「存储到文件」面板：
+  // 一键下班 / 保存记录 / 改日期类型 / 删除记录 后立即弹出面板，点「存储」即更新最新版。
+  function asIosAutoShareReady(){
+    return !!(asCaps && asCaps.ios && !asIOSWechat() && asCaps.share && asMode()==='share' && asCfg().enabled);
+  }
+  var AS_SHARE_FNS={ punch:1, saveRecord:1, setDayType:1, removeRecord:1 };
+  // 包装所有写操作：改动即时落盘后自动更新 Excel（auto 档写文件，iOS 弹存储面板，其余档更新内部镜像）
   ['punch','saveRecord','removeRecord','setDayType','saveSettings','recalcMonth','mergeImport','clearAll'].forEach(function(fn){
     if(typeof D[fn]!=='function') return;
     var orig=D[fn];
-    D[fn]=function(){ var r=orig.apply(D,arguments); scheduleAuto(); return r; };
+    D[fn]=function(){
+      var r=orig.apply(D,arguments);
+      scheduleAuto();
+      if(AS_SHARE_FNS[fn] && asIosAutoShareReady() && !(fn==='punch' && r && r.anomaly)){
+        try{ asExport(); }catch(err){ toast('自动保存未完成，请点「保存到文件」'); }
+      }
+      return r;
+    };
   });
   $('autoToggle').onchange=function(){
     var on=this.checked, c=asCfg();
@@ -949,7 +978,11 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     if(!n){ toast('文件名不能为空'); return; }
     if(/[\\/:*?"<>|]/.test(n)){ toast('文件名不能包含 \\ / : * ? " < > |'); return; }
     asSet({baseName:n}); renderAuto();
-    toast(asMode()==='auto'?'文件名已改为 '+n+'_年份.xlsx；再点一次「选择文件夹」应用到已保存的表格':'文件名已改为 '+n+'_年份.xlsx，下次保存即生效');
+    toast(asMode()==='auto'
+      ? '文件名已改为 '+n+'_年份.xlsx；再点一次「选择文件夹」应用到已保存的表格'
+      : (asIosNamed()
+          ? '文件名前缀已改为 '+n+'（iPhone 导出为 '+n+'_年份_日期-时间.xlsx）'
+          : '文件名已改为 '+n+'_年份.xlsx，下次保存即生效'));
     if(asMode()!=='auto') asMirror();
   };
   $('syncNow').onclick=function(){
@@ -1065,10 +1098,17 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     var off=$('setOff').value, ded=Number($('setDeduct').value);
     if(!D.validTime(off)){ toast('标准下班时间格式不对'); return; }
     if(!isFinite(ded)||ded<0){ toast('休息扣除需为非负数字'); return; }
-    D.saveSettings({standardOff:off,restDeductMinutes:ded,lockOnClear:true}); toast('参数已保存');
+    var old=D.getSettings();
+    D.saveSettings({standardOff:off,restDeductMinutes:ded,lockOnClear:true});
+    if(old.standardOff!==off || old.restDeductMinutes!==ded){
+      if(typeof D.syncStandardOffToMonth==='function') D.syncStandardOffToMonth(state.year, state.month, old.standardOff, off);
+      var ch=D.recalcMonth(state.year, state.month);
+      render();
+      toast('参数已保存，本月已按新参数重算'+(ch?('（变更 '+ch+' 条）'):''));
+    } else toast('参数已保存');
   };
   $('exportXlsx').onclick=function(){
-    try{ asExport().then(function(r){ if(r&&r.ok) toast('已导出 '+asFileName(state.year)); }); }
+    try{ asExport().then(function(r){ if(r&&r.ok) toast('已导出 '+asExportName(state.year)); }); }
     catch(e){ toast('导出失败：'+e.message); }
   };
   $('importXlsxBtn').onclick=function(){ $('importFile').click(); };

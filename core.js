@@ -44,6 +44,23 @@
     };
   }
   function saveSettings(s) { return write(K_SETTINGS, s); }
+  // 全局「标准下班」改动后：把当月未手动改过工作日标准下班的记录对齐到新值（只动当月）
+  function syncStandardOffToMonth(year, month, oldOff, newOff) {
+    var all = getRecords();
+    var prefix = monthPrefix(year, month);
+    var n = 0;
+    Object.keys(all).forEach(function (s) {
+      if (s.indexOf(prefix) !== 0) return;
+      var r = all[s];
+      var type = r.type || getDayType(s);
+      if (!isWorkdayType(type)) return;
+      if (!r.standardOff || r.standardOff === oldOff) {
+        if (r.standardOff !== newOff) { r.standardOff = newOff; n++; }
+      }
+    });
+    if (n) write(K_RECORDS, all);
+    return n;
+  }
 
   // ---------- 日期工具 ----------
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
@@ -652,6 +669,7 @@
     TYPE_LABEL: TYPE_LABEL, HOLIDAYS: HOLIDAYS, MAKEUP: MAKEUP,
     calcOvertime: calcOvertime, isAnomaly: isAnomaly, formatDuration: formatDuration, compactDuration: compactDuration,
     recalcDay: recalcDay, recalcMonth: recalcMonth, punch: punch, monthSummary: monthSummary,
+    syncStandardOffToMonth: syncStandardOffToMonth,
     // Excel
     buildYearXlsx: buildYearXlsx, fileNameFor: fileNameFor, importXlsx: importXlsx, mergeImport: mergeImport
   };
