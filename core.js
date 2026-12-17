@@ -54,7 +54,10 @@
       var r = all[s];
       var type = r.type || getDayType(s);
       if (!isWorkdayType(type)) return;
-      if (!r.standardOff || r.standardOff === oldOff) {
+      var cur = normHHMM(r.standardOff || '');
+      var oldN = normHHMM(oldOff || '');
+      // 未手动设置过，或与旧全局值一致（含 17:00 / 17:00:00 / 全角冒号等写法）→ 对齐到新值
+      if (!r.standardOff || !cur || cur === oldN) {
         if (r.standardOff !== newOff) { r.standardOff = newOff; n++; }
       }
     });
@@ -73,6 +76,15 @@
     var p = toDateStr(dateStr).split('-');
     return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).getDay();
   }
+  // 宽松解析时间：兼容 17:00、17:00:00、全角冒号、带空格（旧 Excel / 导入数据常见）
+  function normHHMM(t) {
+    if (typeof t !== 'string') return '';
+    var m = /^\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*\d{2})?\s*$/.exec(t);
+    if (!m) return '';
+    var h = Number(m[1]), mi = Number(m[2]);
+    if (h < 0 || h > 47 || mi < 0 || mi > 59) return '';
+    return pad(h) + ':' + pad(mi);
+  }
   function validTime(t) {
     if (!t || typeof t !== 'string') return false;
     var m = /^(\d{1,2}):(\d{2})$/.exec(t);
@@ -81,8 +93,9 @@
     return h >= 0 && h <= 47 && mi >= 0 && mi <= 59;
   }
   function timeToMinutes(t) {
-    if (!validTime(t)) return null;
-    var p = t.split(':');
+    var n = normHHMM(t);
+    if (!n) return null;
+    var p = n.split(':');
     return Number(p[0]) * 60 + Number(p[1]);
   }
   function minutesToTime(min) {

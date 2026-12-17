@@ -270,7 +270,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
         <button class="btn block danger" id="clearAll">清空全部数据</button>
       </div>
       <div class="card">
-        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版<br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
+        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版 · <b id="appVer">v7</b><br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
       </div>
     </section>
   </main>
@@ -838,22 +838,30 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     }
     return asDoDownload(name,buf);
   }
+  var asExporting=false;
   function asExport(){
+    if(asExporting) return Promise.resolve({ok:false,msg:'正在保存，请先完成系统面板'});
     var name=asExportName(state.year), buf=D.buildYearXlsx(state.year), file=null;
     if(asIOSWechat()) return asDownload(name,buf);
     try{ file=new File([buf],name,{type:XLSX_MIME}); }catch(err){}
     if(asMode()==='share' && asCaps.share && file){
       try{
         if(navigator.canShare({files:[file]})){
+          asExporting=true;
           return navigator.share({files:[file],title:name}).then(function(){
+            asExporting=false;
             asSet({lastOk:true,lastMsg:'已保存到所选位置',lastTime:asNow()});
             renderAuto(); return {ok:true,msg:'已保存到所选位置'};
           }).catch(function(err){
+            asExporting=false;
             if(err&&err.name==='AbortError') return {ok:false,msg:'已取消'};
+            // iPhone 的分享面板关闭后系统可能回一个错误（即使已经保存成功）；
+            // 不再自动回退到下载，否则同一份文件会存两次，文件夹里多出一个文件。
+            if(asCaps.ios) return {ok:false,msg:'系统面板已关闭（若已点「存储」则已保存）'};
             return asDownload(name,buf);
           });
         }
-      }catch(err){}
+      }catch(err){ asExporting=false; }
     }
     return asDownload(name,buf);
   }
@@ -1004,7 +1012,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   // ---------- 设备与配置：可见化、改名、档案列表、配置导入导出 ----------
   function renderDevice(){
     var d=asDevice(), p=asProfiles(), capsMode=asCaps?asCaps.mode:'auto';
-    $('devInfo').innerHTML='当前设备：<b>'+esc(d.name||d.platform)+'</b>　标识 '+esc(String(d.id).slice(0,8))
+    $('devInfo').innerHTML='当前设备：<b>'+esc(d.name||d.platform)+'</b>　标识 '+esc(String(d.id).slice(0,8))+'　版本 v7'
       +'<br>平台：'+esc(d.platform)+'　保存方式：'+esc(asModeName(asMode()))
       +'<br><span style="font-size:11px">下次打开由「同一网址 + 本浏览器本地存储」自动认出这套配置。</span>'
       +(asIOSWechat()?'<br><span style="font-size:11px;color:var(--danger)">当前是微信内置浏览器：换 Safari 后属于另一套设备档案，记录与配置不共通。</span>':'');
