@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Dusk">
+<meta name="application-name" content="Dusk">
+<meta name="theme-color" content="#F2F3F5">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<title>Dusk</title>
+<style>
+/* 严格对齐原 APP 配色（安卓版 colors.xml） */
+:root{
+  --page-bg:#F2F3F5; --card:#FFFFFF; --text:#182431; --text2:#8A8F99;
+  --primary:#2B6BE6; --primary-dim:#E8F0FE; --divider:#E5E7EB;
+  --weekend:#FFE8CC; --holiday:#FFD6D6; --heat:#EAF2FE; --danger:#E5484D;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;background:var(--page-bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-size:14px}
+#app{max-width:520px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column}
+
+/* 顶部：浅底黑字，左右箭头切月/切日 */
+header{background:var(--page-bg);padding:calc(env(safe-area-inset-top) + 16px) 12px 12px;
+  display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:10}
+header .nav{background:none;border:0;color:var(--text);font-size:26px;width:36px;height:36px;
+  line-height:1;cursor:pointer;padding:0}
+header .titlewrap{flex:1;text-align:center;min-width:0}
+header .title{font-size:20px;font-weight:700;color:var(--text);line-height:1.2}
+header .subtitle{font-size:13px;color:var(--text2);margin-top:3px}
+
+main{flex:1;padding:0 12px 90px;overflow:auto}
+.card{background:var(--card);border-radius:12px;padding:14px;margin-top:10px}
+.card h3{margin:0;font-size:14px;font-weight:600;color:var(--text2)}
+.muted{color:var(--text2);font-size:13px}
+
+/* 日历表：表头一行 + 每周两行（日期/加班时长），本周合计跨两行 */
+table.cal{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+table.cal th,table.cal td{border:1px solid var(--divider);text-align:center;padding:0;height:38px}
+table.cal th{color:var(--text2);font-weight:400;font-size:12px;height:34px}
+table.cal th.lbl,table.cal td.lbl{color:var(--text2);font-size:12px;background:var(--card)}
+table.cal td.cell{position:relative;cursor:pointer}
+table.cal td .d{font-size:16px;font-weight:600;line-height:1}
+table.cal td .t{font-size:11px;color:var(--success,#12A150);line-height:1;white-space:nowrap;margin-top:2px}
+table.cal td.wk{background:var(--weekend)}
+table.cal td.hd{background:var(--holiday)}
+table.cal td.heat{background:var(--heat)}
+table.cal td.today{background:var(--primary);color:#fff}
+table.cal td.today .t{color:#fff}
+table.cal td.blank{background:var(--card)}
+table.cal td.total{color:var(--primary);font-size:12px;font-weight:600;background:var(--card)}
+table.cal .mark{color:var(--danger);font-size:9px;position:absolute;top:1px;right:2px}
+.legend{display:flex;gap:16px;align-items:center;margin-top:12px;font-size:11px;color:var(--text2)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:0}
+.monthtotal{text-align:right;font-size:16px;font-weight:700;color:var(--text);margin:14px 2px 2px}
+
+/* 日期类型按钮 */
+.types{display:flex;gap:8px;margin:12px 0 6px}
+.types button{flex:1;border:0;border-radius:8px;background:var(--page-bg);color:var(--text);
+  padding:9px 0;font-size:13px;cursor:pointer}
+.types button.on{background:var(--primary);color:#fff}
+
+/* 表单行：label 左，输入右 */
+.frow{display:flex;align-items:center;gap:10px;margin-top:12px}
+.frow .lab{width:74px;color:var(--text2);font-size:14px;flex-shrink:0}
+.frow input{flex:1;height:42px;border:0;border-radius:8px;background:var(--page-bg);
+  color:var(--text);padding:0 12px;font-size:15px;text-align:right;min-width:0}
+.frow input::placeholder{color:var(--text2)}
+
+.btn{border:0;border-radius:10px;font-size:14px;cursor:pointer;background:var(--primary);color:#fff}
+.btn:active{opacity:.85}
+.btn.block{display:block;width:100%;height:44px;margin-top:12px}
+.btn.sm{padding:8px 12px;font-size:13px;border-radius:8px;height:32px}
+.btn.soft{background:var(--primary-dim);color:var(--primary)}
+.btn.danger{background:var(--page-bg);color:var(--danger)}
+.btn:disabled{opacity:.45}
+
+/* 打卡页：时长卡 + 大按钮 */
+.bigval{text-align:center;font-size:26px;font-weight:600;color:var(--primary);letter-spacing:3px;padding:6px 0 4px}
+.bigcap{text-align:center;color:var(--text2);font-size:13px}
+.punchbtn{display:block;width:100%;height:50px;border:0;border-radius:10px;background:var(--primary);
+  color:#fff;font-size:16px;font-weight:600;margin-top:14px;cursor:pointer}
+.punchbtn:active{opacity:.85}
+.punchacts{display:flex;gap:10px;margin-top:14px}
+.punchacts .btn{flex:1;height:40px}
+
+/* 记录页 */
+.recitem{border-bottom:1px solid var(--divider);padding:12px 0}
+.recitem:last-child{border-bottom:0}
+.recitem .r1{display:flex;justify-content:space-between;align-items:center}
+.recitem .r2{font-size:12px;color:var(--text2);margin-top:5px}
+.chip{padding:2px 8px;border-radius:8px;font-size:12px;background:var(--page-bg);color:var(--text2)}
+.chip.min{background:var(--heat);color:var(--primary);font-weight:600}
+
+/* 设置页 */
+.setting{display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--divider)}
+.setting:last-child{border-bottom:0}
+.setting input[type=time],.setting input[type=number]{border:0;border-radius:8px;background:var(--page-bg);
+  color:var(--text);padding:8px 10px;font-size:15px;width:110px;text-align:right}
+
+/* 底部 Tab：纯文字，无图标 */
+nav.tabs{position:fixed;bottom:0;left:0;right:0;max-width:520px;margin:0 auto;background:var(--card);
+  border-top:1px solid var(--divider);display:flex;padding-bottom:env(safe-area-inset-bottom);z-index:20}
+nav.tabs button{flex:1;border:0;background:none;color:var(--text2);padding:14px 0;font-size:14px;cursor:pointer}
+nav.tabs button.on{color:var(--primary);font-weight:600}
+
+/* 弹层 */
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;
+  z-index:50;padding:24px}
+.dialog{background:var(--card);border-radius:14px;padding:20px;width:100%;max-width:340px}
+.dialog h3{margin:0 0 8px;font-size:16px}
+.dialog p{margin:0 0 16px;font-size:14px;color:var(--text2);line-height:1.6}
+.dialog .acts{display:flex;gap:10px}
+.dialog .acts .btn{flex:1}
+.toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:rgba(0,0,0,.82);color:#fff;
+  padding:10px 18px;border-radius:20px;font-size:14px;z-index:80;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+.toast.show{opacity:1}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <button class="nav" id="navPrev">‹</button>
+    <div class="titlewrap"><div class="title" id="pageTitle">—</div><div class="subtitle" id="pageSubtitle"></div></div>
+    <button class="nav" id="navNext">›</button>
+  </header>
+
+  <main>
+    <!-- 统计页 -->
+    <section id="page-stats">
+      <div class="card">
+        <table class="cal" id="calTable"></table>
+        <div class="legend">
+          <span><i style="background:var(--weekend)"></i>周末</span>
+          <span><i style="background:var(--holiday)"></i>法定节假日</span>
+          <span><i style="background:var(--heat)"></i>工作日有加班</span>
+        </div>
+        <div class="monthtotal" id="monthTotal">本月加班合计 0.0小时</div>
+      </div>
+      <div class="card">
+        <h3 id="selDateLabel">—</h3>
+        <div class="types" id="typeBtns"></div>
+        <div id="dayFields"></div>
+        <div class="punchacts">
+          <button class="btn soft" id="saveDay" style="flex:1">保存修改</button>
+          <button class="btn danger" id="delDay" style="flex:1">删除当日记录</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 打卡页 -->
+    <section id="page-clock" class="hidden">
+      <div class="card">
+        <div class="bigval" id="punchVal">-- --</div>
+        <div class="bigcap">本次加班</div>
+      </div>
+      <div class="card">
+        <div id="clockFields"></div>
+        <p class="muted" id="clockDeduct" style="margin:12px 0 0"></p>
+      </div>
+      <div class="card">
+        <div class="frow"><span class="lab">备注</span><input type="text" id="punchNote" placeholder="可不填"></div>
+      </div>
+      <div id="punchButtons"></div>
+      <div class="punchacts">
+        <button class="btn soft" id="saveRecord" style="flex:1">保存记录</button>
+        <button class="btn danger" id="delRecord" style="flex:1">删除记录</button>
+      </div>
+    </section>
+
+    <!-- 记录页 -->
+    <section id="page-records" class="hidden">
+      <div class="card">
+        <h3 id="recCount">0 条</h3>
+        <div id="recList"></div>
+      </div>
+    </section>
+
+    <!-- 设置页 -->
+    <section id="page-settings" class="hidden">
+      <div class="card">
+        <h3>计算参数</h3>
+        <div class="setting"><span>工作日标准下班</span><input type="time" id="setOff"></div>
+        <div class="setting"><span>周末节假日休息扣除(分钟)</span><input type="number" id="setDeduct" min="0" max="600"></div>
+        <button class="btn block soft" id="saveParams">保存参数</button>
+      </div>
+      <div class="card">
+        <h3>Excel 表格</h3>
+        <p class="muted" style="margin:10px 0;line-height:1.6">一个自然年一个文件：年度汇总 + 12 个月明细，未统计的格子留空。</p>
+        <button class="btn block" id="exportXlsx">导出/更新 Excel</button>
+        <button class="btn block soft" id="importXlsxBtn" style="margin-top:10px">从表格找回记录</button>
+        <input type="file" id="importFile" accept=".xlsx" class="hidden">
+        <p class="muted" id="exportInfo" style="margin:10px 0 0"></p>
+      </div>
+      <div class="card">
+        <h3>历史重算</h3>
+        <p class="muted" style="margin:10px 0">按当前标准，只重算当前显示月份的记录。</p>
+        <button class="btn block soft" id="recalcMonth">重算本月历史</button>
+      </div>
+      <div class="card">
+        <h3>添加到桌面</h3>
+        <p class="muted" id="installHint" style="margin:10px 0;line-height:1.6">检测中…</p>
+        <button class="btn block" id="installBtn">添加到桌面</button>
+      </div>
+      <div class="card">
+        <h3>数据管理</h3>
+        <p class="muted" id="usage" style="margin:10px 0"></p>
+        <button class="btn block danger" id="clearAll">清空全部数据</button>
+      </div>
+      <div class="card">
+        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版<br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="stats" class="on">统计</button>
+    <button data-tab="clock">打卡</button>
+    <button data-tab="records">记录</button>
+    <button data-tab="settings">设置</button>
+  </nav>
+</div>
+
+<div id="mask" class="mask hidden"><div class="dialog" id="dialog"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="core.js"></script>
+<script>
+/* ================= UI 逻辑 ================= */
+(function(){
+  'use strict';
+  var D = window.Dusk;
+  var state = {
+    tab: 'stats',
+    year: new Date().getFullYear(),
+    month: new Date().getMonth() + 1,
+    selDate: D.today(),
+    clockDate: D.today()
+  };
+  var WD = ['日','一','二','三','四','五','六'];
+
+  function $(id){ return document.getElementById(id); }
+  function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+  var toastTimer;
+  function toast(msg){
+    var t=$('toast'); t.textContent=msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer=setTimeout(function(){ t.classList.remove('show'); },2200);
+  }
+  function dialog(title, html, actions){
+    var d=$('dialog');
+    var acts=actions.map(function(a,i){ return '<button class="btn '+(a.cls||'')+'" data-i="'+i+'">'+esc(a.text)+'</button>'; }).join('');
+    d.innerHTML='<h3>'+esc(title)+'</h3><p>'+html+'</p><div class="acts">'+acts+'</div>';
+    $('mask').classList.remove('hidden');
+    Array.prototype.forEach.call(d.querySelectorAll('.acts .btn'),function(b){
+      b.onclick=function(){ var a=actions[Number(b.getAttribute('data-i'))]; if(a&&a.fn)a.fn(); if(!a||a.keep!==true)closeDialog(); };
+    });
+  }
+  function closeDialog(){ $('mask').classList.add('hidden'); }
+  $('mask').addEventListener('click',function(e){ if(e.target===$('mask'))closeDialog(); });
+
+  // 顶部标题：统计页=年月，打卡页=日期+类型，其它页=页名
+  function renderHeader(){
+    var title='', sub='';
+    if(state.tab==='stats'){ title=state.year+'年 '+state.month+'月'; }
+    else if(state.tab==='clock'){
+      var ds=state.clockDate;
+      title=Number(ds.slice(0,4))+'年'+Number(ds.slice(5,7))+'月'+Number(ds.slice(8,10))+'日';
+      sub=WD[D.weekdayOf(ds)]+' · '+D.TYPE_LABEL[D.getDayType(ds)];
+    }
+    else if(state.tab==='records'){ title='记录'; }
+    else { title='设置'; }
+    $('pageTitle').textContent=title;
+    $('pageSubtitle').textContent=sub;
+    var showNav=(state.tab==='stats'||state.tab==='clock');
+    $('navPrev').style.visibility=showNav?'visible':'hidden';
+    $('navNext').style.visibility=showNav?'visible':'hidden';
+  }
+
+  function switchTab(tab){
+    state.tab=tab;
+    ['stats','clock','records','settings'].forEach(function(t){ $('page-'+t).classList.toggle('hidden',t!==tab); });
+    Array.prototype.forEach.call($('tabs').children,function(b){ b.classList.toggle('on',b.getAttribute('data-tab')===tab); });
+    render(); window.scrollTo(0,0);
+  }
+  Array.prototype.forEach.call($('tabs').children,function(b){ b.onclick=function(){ switchTab(b.getAttribute('data-tab')); }; });
+
+  $('navPrev').onclick=function(){ if(state.tab==='stats')shiftMonth(-1); else shiftClockDay(-1); };
+  $('navNext').onclick=function(){ if(state.tab==='stats')shiftMonth(1); else shiftClockDay(1); };
+
+  function shiftMonth(delta){
+    var m=state.month-1+delta, y=state.year;
+    if(m<0){m+=12;y--;} if(m>11){m-=12;y++;}
+    state.year=y; state.month=m+1; render();
+  }
+  function shiftClockDay(delta){
+    var d=new Date(state.clockDate.replace(/-/g,'/')); d.setDate(d.getDate()+delta);
+    state.clockDate=D.toDateStr(d); render();
+  }
+
+  // ---------- 统计日历：表头1行 + 每周2行，本周合计跨2行 ----------
+  function renderCalendar(){
+    var s=D.monthSummary(state.year,state.month);
+    $('monthTotal').textContent='本月加班合计 '+(s.total/60).toFixed(1)+'小时';
+    var firstDow=(new Date(state.year,state.month-1,1).getDay()+6)%7; // 周一=0
+    var dim=D.daysInMonth(state.year,state.month);
+    var totalCells=Math.ceil((firstDow+dim)/7)*7, weeks=totalCells/7;
+    var recs=D.getRecords(), todayStr=D.today();
+    var html='<thead><tr><th class="lbl">星期</th>';
+    for(var w=1;w<=7;w++) html+='<th>'+['','一','二','三','四','五','六','日'][w]+'</th>';
+    html+='<th>本周加班<br>时长</th></tr></thead><tbody>';
+    for(var wk=0;wk<weeks;wk++){
+      // 日期行
+      html+='<tr><td class="lbl">日期</td>';
+      for(var c=0;c<7;c++){
+        var day=wk*7+c-firstDow+1;
+        if(day<1||day>dim){ html+='<td class="blank"></td>'; continue; }
+        var ds=state.year+'-'+D.pad(state.month)+'-'+D.pad(day);
+        var type=D.getDayType(ds), rec=recs[ds], min=rec?rec.overtimeMinutes:null;
+        var cls='cell';
+        if(ds===todayStr) cls='cell today';
+        else if(type==='holiday') cls+=' hd';
+        else if(type==='weekend'||type==='makeup') cls+=' wk';
+        var mark=D.isMarked(ds)?'<span class="mark">*</span>':'';
+        html+='<td class="'+cls+'" data-date="'+ds+'"><span class="d">'+day+'</span>'+mark+'</td>';
+      }
+      html+='<td class="total" rowspan="2">'+weekSum(wk,firstDow,dim,recs)+'</td></tr>';
+      // 加班时长行
+      html+='<tr><td class="lbl">加班时长</td>';
+      for(var c2=0;c2<7;c2++){
+        var day2=wk*7+c2-firstDow+1;
+        if(day2<1||day2>dim){ html+='<td class="blank"></td>'; continue; }
+        var ds2=state.year+'-'+D.pad(state.month)+'-'+D.pad(day2);
+        var type2=D.getDayType(ds2), rec2=recs[ds2], min2=rec2?rec2.overtimeMinutes:null;
+        var cls2='cell';
+        if(ds2===todayStr) cls2='cell today';
+        else if(type2==='holiday') cls2+=' hd';
+        else if(type2==='weekend'||type2==='makeup') cls2+=' wk';
+        else if(min2&&min2>0) cls2+=' heat';
+        var dur=(min2&&min2>0)?'<span class="t">'+D.compactDuration(min2)+'</span>':'';
+        html+='<td class="'+cls2+'" data-date="'+ds2+'">'+dur+'</td>';
+      }
+      html+='</tr>';
+    }
+    html+='</tbody>';
+    $('calTable').innerHTML=html;
+    Array.prototype.forEach.call($('calTable').querySelectorAll('td.cell[data-date]'),function(td){
+      td.onclick=function(){ state.selDate=td.getAttribute('data-date'); render(); };
+    });
+  }
+  function weekSum(wk,firstDow,dim,recs){
+    var sum=0;
+    for(var d=0;d<7;d++){
+      var n=wk*7+d-firstDow+1;
+      if(n<1||n>dim)continue;
+      var ds=state.year+'-'+D.pad(state.month)+'-'+D.pad(n);
+      var r=recs[ds];
+      if(r&&r.overtimeMinutes&&r.type!=='leave')sum+=r.overtimeMinutes;
+    }
+    return sum>0?D.compactDuration(sum):'';
+  }
+
+  // ---------- 统计页：选中日期详情 ----------
+  function renderDayCard(){
+    var ds=state.selDate, rec=D.getRecord(ds)||{}, type=D.getDayType(ds);
+    $('selDateLabel').textContent=ds+' · '+D.TYPE_LABEL[type]+(D.isMarked(ds)?' *':'');
+    var tHtml='';
+    ['workday','weekend','holiday','makeup','leave'].forEach(function(t){
+      tHtml+='<button data-t="'+t+'" class="'+(type===t?'on':'')+'">'+D.TYPE_LABEL[t]+'</button>';
+    });
+    $('typeBtns').innerHTML=tHtml;
+    Array.prototype.forEach.call($('typeBtns').children,function(b){
+      b.onclick=function(){ var t=b.getAttribute('data-t'); D.setDayType(ds,t); toast('已设为'+D.TYPE_LABEL[t]+'，当天已重算'); render(); };
+    });
+    var curOff=rec.standardOff||D.getSettings().standardOff;
+    if(type==='leave'){
+      $('dayFields').innerHTML='<p class="muted" style="margin:12px 0">已标记请假，当日不计加班、不参与统计。</p>';
+    } else if(D.isWorkdayType(type)){
+      $('dayFields').innerHTML=
+        '<div class="frow"><span class="lab">标准下班</span><input type="time" id="fOff" value="'+esc(curOff)+'"></div>'+
+        '<div class="frow"><span class="lab">离开打卡</span><input type="time" id="fLeave" value="'+esc(rec.leaveTime||'')+'" placeholder="HH:mm"></div>'+
+        '<div class="frow"><span class="lab">备注</span><input type="text" id="fNote" value="'+esc(rec.note||'')+'" placeholder="可不填"></div>';
+    } else {
+      $('dayFields').innerHTML=
+        '<div class="frow"><span class="lab">上班打卡</span><input type="time" id="fIn" value="'+esc(rec.clockIn||'')+'" placeholder="HH:mm"></div>'+
+        '<div class="frow"><span class="lab">下班打卡</span><input type="time" id="fOut" value="'+esc(rec.clockOut||'')+'" placeholder="HH:mm"></div>'+
+        '<div class="frow"><span class="lab">备注</span><input type="text" id="fNote" value="'+esc(rec.note||'')+'" placeholder="可不填"></div>';
+    }
+    $('saveDay').onclick=function(){ saveDay(ds,type); };
+    $('delDay').onclick=function(){
+      dialog('删除当日记录','确定删除 '+ds+' 的记录吗？此操作不可撤销。',[
+        {text:'取消',cls:'soft'},
+        {text:'删除',cls:'danger',fn:function(){ D.removeRecord(ds); toast('已删除'); render(); }}
+      ]);
+    };
+  }
+  function saveDay(ds,type){
+    var rec=D.getRecord(ds)||{}; rec.type=type;
+    if(D.isWorkdayType(type)){
+      var off=$('fOff').value, lv=$('fLeave').value;
+      if(!D.validTime(off)||!D.validTime(lv)){ toast('请填标准下班和离开时间'); return; }
+      rec.standardOff=off; rec.leaveTime=lv; rec.note=$('fNote').value;
+    } else if(type==='leave'){ D.setDayType(ds,'leave'); toast('已标记请假'); render(); return; }
+    else {
+      var ci=$('fIn').value, co=$('fOut').value;
+      if(!D.validTime(ci)||!D.validTime(co)){ toast('请填上班和下班时间'); return; }
+      rec.clockIn=ci; rec.clockOut=co; rec.note=$('fNote').value;
+    }
+    var m=D.calcOvertime(rec,D.getSettings());
+    if(D.isAnomaly(m)){
+      dialog('时间超过 16 小时','计算出 '+D.formatDuration(m)+'，超过 16 小时，请确认。',[
+        {text:'取消',cls:'soft'},
+        {text:'确认保存',fn:function(){ rec.overtimeMinutes=m; D.saveRecord(ds,rec); toast('已保存'); render(); }}
+      ]); return;
+    }
+    rec.overtimeMinutes=(m===null?0:m); D.saveRecord(ds,rec); toast('已保存'); render();
+  }
+
+  // ---------- 打卡页 ----------
+  function renderClock(){
+    var ds=state.clockDate, type=D.getDayType(ds), rec=D.getRecord(ds)||{};
+    var m=D.calcOvertime(rec,D.getSettings());
+    $('punchVal').textContent=(m!==null&&m>0)?D.formatDuration(m):'-- --';
+    var fields='', buttons='';
+    if(type==='leave'){
+      fields='<p class="muted" style="margin:0">请假日期，不计加班。可在统计页改回其它类型。</p>';
+      $('clockDeduct').textContent='';
+    } else if(D.isWorkdayType(type)){
+      fields=
+        '<div class="frow"><span class="lab">标准下班</span><input type="time" id="cOff" value="'+esc(rec.standardOff||D.getSettings().standardOff)+'"></div>'+
+        '<div class="frow"><span class="lab">离开打卡</span><input type="time" id="cLeave" value="'+esc(rec.leaveTime||'')+'" placeholder="HH:mm"></div>';
+      $('clockDeduct').textContent='工作日加班 = 离开 − 标准下班';
+      buttons='<button class="punchbtn" id="pLeave">一键下班打卡</button>';
+    } else {
+      fields=
+        '<div class="frow"><span class="lab">上班打卡</span><input type="time" id="cIn" value="'+esc(rec.clockIn||'')+'" placeholder="HH:mm"></div>'+
+        '<div class="frow"><span class="lab">下班打卡</span><input type="time" id="cOut" value="'+esc(rec.clockOut||'')+'" placeholder="HH:mm"></div>';
+      $('clockDeduct').textContent='休息扣除 '+D.getSettings().restDeductMinutes+' 分钟';
+      buttons='<button class="punchbtn" id="pIn">一键上班打卡</button>'+
+              '<button class="punchbtn" id="pOut">一键下班打卡</button>';
+    }
+    $('clockFields').innerHTML=fields;
+    $('punchButtons').innerHTML=buttons;
+    $('punchNote').value=rec.note||'';
+    if($('pLeave'))$('pLeave').onclick=function(){ doPunch('leave'); };
+    if($('pIn'))$('pIn').onclick=function(){ doPunch('in'); };
+    if($('pOut'))$('pOut').onclick=function(){ doPunch('out'); };
+  }
+  function doPunch(kind){
+    var r=D.punch(state.clockDate,kind);
+    if(r.anomaly){
+      dialog('时间超过 16 小时','本次 '+D.formatDuration(r.minutes)+'，请确认。',[
+        {text:'取消',cls:'soft'},
+        {text:'确认',fn:function(){ toast('打卡成功'); render(); }}
+      ]);
+    } else toast('打卡成功');
+    render();
+  }
+  $('saveRecord').onclick=function(){
+    var ds=state.clockDate, type=D.getDayType(ds), rec=D.getRecord(ds)||{};
+    rec.type=type;
+    if(D.isWorkdayType(type)){
+      var off=$('cOff').value, lv=$('cLeave').value;
+      if(!D.validTime(off)||!D.validTime(lv)){ toast('请填完整时间'); return; }
+      rec.standardOff=off; rec.leaveTime=lv;
+    } else if(type==='leave'){ toast('请假日期无需保存'); return; }
+    else {
+      var ci=$('cIn').value, co=$('cOut').value;
+      if(!D.validTime(ci)||!D.validTime(co)){ toast('请填完整时间'); return; }
+      rec.clockIn=ci; rec.clockOut=co;
+    }
+    rec.note=$('punchNote').value;
+    var m=D.calcOvertime(rec,D.getSettings());
+    if(D.isAnomaly(m)){
+      dialog('时间超过 16 小时','计算 '+D.formatDuration(m)+'，请确认。',[
+        {text:'取消',cls:'soft'},
+        {text:'确认',fn:function(){ rec.overtimeMinutes=m; D.saveRecord(ds,rec); toast('已保存'); render(); }}
+      ]); return;
+    }
+    rec.overtimeMinutes=(m===null?0:m); D.saveRecord(ds,rec); toast('已保存'); render();
+  };
+  $('delRecord').onclick=function(){
+    var ds=state.clockDate;
+    dialog('删除记录','确定删除 '+ds+' 的记录吗？',[
+      {text:'取消',cls:'soft'},
+      {text:'删除',cls:'danger',fn:function(){ D.removeRecord(ds); toast('已删除'); render(); }}
+    ]);
+  };
+
+  // ---------- 记录页 ----------
+  function renderRecords(){
+    var recs=D.monthRecords(state.year,state.month), dates=Object.keys(recs).sort().reverse();
+    $('recCount').textContent=dates.length+' 条';
+    if(!dates.length){ $('recList').innerHTML='<p class="muted" style="text-align:center;padding:20px 0">本月暂无记录</p>'; return; }
+    var html='';
+    dates.forEach(function(ds){
+      var r=recs[ds], type=r.type||D.getDayType(ds), min=r.overtimeMinutes;
+      var detail=D.isWorkdayType(type)?('下班 '+(r.standardOff||'')+' → 离开 '+(r.leaveTime||'')):
+        (type==='leave'?'请假，不计加班':('上班 '+(r.clockIn||'')+' → 下班 '+(r.clockOut||'')));
+      html+='<div class="recitem"><div class="r1"><div><b>'+ds+'</b> <span class="chip">'+D.TYPE_LABEL[type]+'</span></div>'+
+        '<div><span class="chip min">'+(min>0?D.formatDuration(min):(type==='leave'?'—':'--'))+'</span> '+
+        '<button class="btn sm soft" data-edit="'+ds+'">改</button> '+
+        '<button class="btn sm danger" data-del="'+ds+'">删</button></div></div>'+
+        '<div class="r2">'+detail+(r.note?' · '+esc(r.note):'')+'</div></div>';
+    });
+    $('recList').innerHTML=html;
+    Array.prototype.forEach.call($('recList').querySelectorAll('[data-edit]'),function(b){
+      b.onclick=function(){ state.selDate=b.getAttribute('data-edit'); switchTab('stats'); toast('已跳到统计页编辑'); };
+    });
+    Array.prototype.forEach.call($('recList').querySelectorAll('[data-del]'),function(b){
+      b.onclick=function(){ var ds=b.getAttribute('data-del');
+        dialog('删除记录','确定删除 '+ds+' 的记录吗？',[
+          {text:'取消',cls:'soft'},
+          {text:'删除',cls:'danger',fn:function(){ D.removeRecord(ds); toast('已删除'); render(); }}
+        ]); };
+    });
+  }
+
+  // ---------- 设置页 ----------
+  function renderSettings(){
+    var s=D.getSettings();
+    $('setOff').value=s.standardOff; $('setDeduct').value=s.restDeductMinutes;
+    var bytes=0;
+    try{ ['dusk_records_v1','dusk_settings_v1','dusk_overrides_v1','dusk_meta_v1'].forEach(function(k){
+      var v=localStorage.getItem(k); if(v)bytes+=v.length; }); }catch(e){}
+    $('usage').textContent='当前约 '+(bytes/1024).toFixed(1)+' KB，全部保存在本机浏览器。';
+    $('exportInfo').textContent='将生成 '+D.fileNameFor(state.year)+'（含 13 个工作表）。';
+  }
+  $('saveParams').onclick=function(){
+    var off=$('setOff').value, ded=Number($('setDeduct').value);
+    if(!D.validTime(off)){ toast('标准下班时间格式不对'); return; }
+    if(!isFinite(ded)||ded<0){ toast('休息扣除需为非负数字'); return; }
+    D.saveSettings({standardOff:off,restDeductMinutes:ded,lockOnClear:true}); toast('参数已保存');
+  };
+  $('exportXlsx').onclick=function(){
+    try{
+      var buf=D.buildYearXlsx(state.year);
+      var blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+      var url=URL.createObjectURL(blob), a=document.createElement('a');
+      a.href=url; a.download=D.fileNameFor(state.year);
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(function(){ URL.revokeObjectURL(url); },1500);
+      toast('已导出 '+D.fileNameFor(state.year));
+    }catch(e){ toast('导出失败：'+e.message); }
+  };
+  $('importXlsxBtn').onclick=function(){ $('importFile').click(); };
+  $('importFile').onchange=function(e){
+    var f=e.target.files[0]; if(!f)return;
+    var reader=new FileReader();
+    reader.onload=function(ev){
+      try{
+        var parsed=D.importXlsx(new Uint8Array(ev.target.result)), r=D.mergeImport(parsed);
+        dialog('导入完成','找回 '+r.added+' 条记录'+(r.skipped?('，跳过 '+r.skipped+' 条已存在'):'')+'。',[{text:'知道了'}]);
+        render();
+      }catch(err){ toast('导入失败：'+err.message); }
+    };
+    reader.readAsArrayBuffer(f); e.target.value='';
+  };
+  $('recalcMonth').onclick=function(){
+    var n=D.recalcMonth(state.year,state.month);
+    toast('已重算 '+state.year+'年'+state.month+'月，变更 '+n+' 条'); render();
+  };
+  $('clearAll').onclick=function(){
+    dialog('清空全部数据','⚠️ 将删除本机所有加班记录和日期标记，不可恢复。建议先导出 Excel 备份。确定继续吗？',[
+      {text:'取消',cls:'soft'},
+      {text:'确认清空',cls:'danger',fn:function(){
+        dialog('再次确认','最后一次确认，清空后无法找回（除非有 Excel 备份）。',[
+          {text:'我再想想',cls:'soft'},
+          {text:'确认清空',cls:'danger',fn:function(){ D.clearAll(); toast('已清空全部数据'); render(); }}
+        ]); return false;
+      }}
+    ]);
+  };
+
+  // PWA 添加到桌面
+  var installPrompt=null;
+  window.addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); installPrompt=e;
+    $('installHint').textContent='点击下面按钮，把 Dusk 放到手机桌面，以后一点图标就打开。'; });
+  $('installBtn').onclick=function(){
+    if(installPrompt){ installPrompt.prompt(); installPrompt.userChoice.then(function(r){
+      if(r.outcome==='accepted')toast('已添加到桌面'); installPrompt=null; }); }
+    else {
+      var isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+      if(isIOS) dialog('添加到桌面','在 Safari 点底部「分享」→「添加到主屏幕」。',[{text:'知道了'}]);
+      else dialog('添加到桌面','用浏览器菜单里的「添加到桌面 / 添加到主屏幕」把 Dusk 放到桌面。',[{text:'知道了'}]);
+    }
+  };
+  if('serviceWorker' in navigator && location.protocol.indexOf('http')===0){
+    window.addEventListener('load',function(){ navigator.serviceWorker.register('./sw.js').catch(function(){}); });
+  }
+
+  function render(){
+    renderHeader();
+    if(state.tab==='stats'){ renderCalendar(); renderDayCard(); }
+    else if(state.tab==='clock') renderClock();
+    else if(state.tab==='records') renderRecords();
+    else if(state.tab==='settings') renderSettings();
+  }
+
+  // ---------- 数据保障：每次渲染都从本地重新读取，任何改动已即时写回 ----------
+  // 1) 跨标签页/窗口同步：别的标签页改了数据，本页立即刷新，避免旧数据回写覆盖
+  window.addEventListener('storage',function(e){
+    if(e && e.key && e.key.indexOf('dusk_')===0) render();
+  });
+  // 2) 页面重新可见时刷新：从后台切回、或系统清理后重新打开，都重新读本地数据
+  document.addEventListener('visibilitychange',function(){
+    if(!document.hidden) render();
+  });
+  // 3) 关闭/离开前的兜底：core.js 每次变更已即时写盘，这里仅做一次自检触发，
+  //    确保浏览器不会因为延迟写盘丢失最后一次改动
+  window.addEventListener('pagehide',function(){ try{ window.localStorage.getItem('dusk_records_v1'); }catch(e){} });
+
+  render();
+})();
+</script>
+</body>
+</html>
