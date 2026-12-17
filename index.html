@@ -190,6 +190,30 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
         <button class="btn block soft" id="saveParams">保存参数</button>
       </div>
       <div class="card">
+        <div class="setting" style="border-bottom:0;padding:0 0 10px">
+          <span style="font-size:16px;font-weight:600;color:var(--text)">Excel 自动保存</span>
+          <input type="checkbox" id="autoToggle" style="width:22px;height:22px;accent-color:var(--primary)">
+        </div>
+        <p class="muted" style="margin:0;line-height:1.6">开启后，每次打卡、修改、删除记录都会自动更新 Excel，一个自然年一个文件（年度汇总 + 12 个月明细），无需手动导出。</p>
+        <p class="muted" style="margin:14px 0 2px">保存位置</p>
+        <p class="muted" id="autoFolder" style="margin:0;color:var(--text);font-size:14px">检测中…</p>
+        <div style="display:flex;gap:10px;margin-top:8px">
+          <button class="btn sm" id="chooseFolder" style="flex:1;height:40px">选择文件夹</button>
+          <button class="btn sm soft" id="resetFolder" style="height:40px;font-size:13px">用浏览器下载目录</button>
+        </div>
+        <p class="muted" style="margin:6px 0 0;font-size:11px;line-height:1.5">点「选择文件夹」会打开系统文件管理器：在里面选目录、底部可改文件名，确认后一直有效，无需每次重选。</p>
+        <p class="muted" style="margin:14px 0 2px">文件名</p>
+        <div class="frow" style="margin-top:4px">
+          <input type="text" id="autoBase" style="text-align:left" placeholder="加班统计">
+          <span class="muted" id="autoSuffix" style="white-space:nowrap">_2026.xlsx</span>
+          <button class="btn sm" id="saveBase" style="height:40px">保存</button>
+        </div>
+        <p class="muted" id="autoStatus" style="margin:14px 0 0;line-height:1.5">尚未生成，有数据变化时自动生成</p>
+        <p class="muted" id="autoPath" style="margin:4px 0 0;color:var(--primary);font-size:12px"></p>
+        <button class="btn block soft" id="syncNow">立即更新一次</button>
+        <p class="muted" style="margin:8px 0 0;font-size:11px;line-height:1.5">卸载/清除浏览器数据不会删除你选的文件夹里的表格；换设备或清了数据后，在这里再选同一个文件夹、用「从表格找回记录」即可恢复。</p>
+      </div>
+      <div class="card">
         <h3>Excel 表格</h3>
         <p class="muted" style="margin:10px 0;line-height:1.6">一个自然年一个文件：年度汇总 + 12 个月明细，未统计的格子留空。</p>
         <button class="btn block" id="exportXlsx">导出/更新 Excel</button>
@@ -521,6 +545,155 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     });
   }
 
+  // ---------- Excel 自动保存（File System Access API / showSaveFilePicker） ----------
+  // 华为浏览器实测：showSaveFilePicker 可用（弹出系统「选择路径」，可选目录+改文件名），
+  // showDirectoryPicker 是假支持（弹「选择上传」），故用前者拿到可写文件句柄并持久化。
+  var AS_KEY = 'dusk_autosave_v1', AS_DB = 'dusk_fs', AS_STORE = 'handles';
+  var asTimer = null, asBusy = false;
+
+  function asCfg(){
+    var c = {}; try { c = JSON.parse(localStorage.getItem(AS_KEY) || '{}') || {}; } catch(e){}
+    return {
+      enabled: c.enabled !== false,
+      baseName: (typeof c.baseName === 'string' && c.baseName.trim()) ? c.baseName.trim() : '加班统计',
+      fileName: c.fileName || '',
+      lastTime: c.lastTime || '', lastMsg: c.lastMsg || '', lastOk: c.lastOk !== false
+    };
+  }
+  function asSet(patch){
+    var c = asCfg(); Object.keys(patch).forEach(function(k){ c[k] = patch[k]; });
+    try { localStorage.setItem(AS_KEY, JSON.stringify(c)); } catch(e){}
+  }
+  function asNow(){
+    var d = new Date(), p = function(n){ return n < 10 ? '0' + n : '' + n; };
+    return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function asFileName(year){ return asCfg().baseName + '_' + year + '.xlsx'; }
+  function asYearOfHandle(h){
+    var m = /_(\d{4})\.xlsx$/i.exec(h && h.name ? h.name : '');
+    return m ? Number(m[1]) : new Date().getFullYear();
+  }
+  function asOpenDB(){
+    return new Promise(function(res, rej){
+      var r = indexedDB.open(AS_DB, 1);
+      r.onupgradeneeded = function(){ if(!r.result.objectStoreNames.contains(AS_STORE)) r.result.createObjectStore(AS_STORE); };
+      r.onsuccess = function(){ res(r.result); }; r.onerror = function(){ rej(r.error); };
+    });
+  }
+  function asSaveHandle(h){
+    return asOpenDB().then(function(db){ return new Promise(function(res, rej){
+      var t = db.transaction(AS_STORE, 'readwrite'); t.objectStore(AS_STORE).put(h, 'file');
+      t.oncomplete = function(){ res(); }; t.onerror = function(){ rej(t.error); };
+    });});
+  }
+  function asLoadHandle(){
+    return asOpenDB().then(function(db){ return new Promise(function(res, rej){
+      var t = db.transaction(AS_STORE, 'readonly'), q = t.objectStore(AS_STORE).get('file');
+      q.onsuccess = function(){ res(q.result || null); }; q.onerror = function(){ rej(q.error); };
+    });}).catch(function(){ return null; });
+  }
+  function asClearHandle(){
+    return asOpenDB().then(function(db){ return new Promise(function(res){
+      var t = db.transaction(AS_STORE, 'readwrite'); t.objectStore(AS_STORE).delete('file');
+      t.oncomplete = function(){ res(); }; t.onerror = function(){ res(); };
+    });}).catch(function(){});
+  }
+  function asPerm(h, ask){
+    if(!h || !h.queryPermission) return Promise.resolve(false);
+    var opt = { mode:'readwrite' };
+    return Promise.resolve(h.queryPermission(opt)).then(function(p){
+      if(p === 'granted') return true;
+      if(!ask || !h.requestPermission) return false;
+      return Promise.resolve(h.requestPermission(opt)).then(function(p2){ return p2 === 'granted'; });
+    }).catch(function(){ return false; });
+  }
+  function asWriteTo(h){
+    var year = asYearOfHandle(h);
+    return asPerm(h, false).then(function(ok){
+      if(!ok) return { ok:false, msg:'保存权限已失效，请点「选择文件夹」重新授权' };
+      return h.createWritable().then(function(w){
+        var buf = D.buildYearXlsx(year);
+        var blob = new Blob([buf], { type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        return w.write(blob).then(function(){ return w.close(); });
+      }).then(function(){ return { ok:true, msg:'已自动更新', name:h.name, year:year }; });
+    });
+  }
+  function asSync(manual){
+    if(asBusy) return Promise.resolve(null);
+    var c = asCfg();
+    if(!c.enabled && !manual) return Promise.resolve(null);
+    if(!c.fileName){ if(manual) toast('请先点「选择文件夹」设置保存位置'); return Promise.resolve(null); }
+    asBusy = true;
+    return asLoadHandle().then(function(h){
+      if(!h) { asBusy = false; asSet({ lastOk:false, lastMsg:'保存位置已失效，请重新选择文件夹', lastTime:asNow() }); renderAuto(); return { ok:false, msg:'保存位置已失效' }; }
+      return asWriteTo(h);
+    }).then(function(r){
+      asBusy = false;
+      asSet({ lastOk:!!r.ok, lastMsg:r.msg, lastTime:asNow() });
+      renderAuto(); return r;
+    }).catch(function(e){
+      asBusy = false;
+      asSet({ lastOk:false, lastMsg:'保存失败：' + ((e && e.message) || e), lastTime:asNow() });
+      renderAuto(); return { ok:false, msg:'保存失败' };
+    });
+  }
+  function scheduleAuto(){ clearTimeout(asTimer); asTimer = setTimeout(function(){ asSync(false); }, 600); }
+  function renderAuto(){
+    var c = asCfg();
+    $('autoToggle').checked = !!(c.enabled && c.fileName);
+    $('autoFolder').textContent = c.fileName ? ('已选择：' + c.fileName) : '浏览器下载目录（未选择文件夹）';
+    if(document.activeElement !== $('autoBase')) $('autoBase').value = c.baseName;
+    $('autoSuffix').textContent = '_' + state.year + '.xlsx';
+    var st = $('autoStatus');
+    st.textContent = c.lastTime ? (c.lastMsg + ' · ' + c.lastTime) : '尚未生成，有数据变化时自动生成';
+    st.style.color = c.lastOk ? '' : 'var(--danger)';
+    $('autoPath').textContent = (c.fileName && c.lastOk) ? ('当前文件：' + c.fileName) : '';
+    $('exportInfo').textContent = '将生成 ' + asFileName(state.year) + '（含 13 个工作表）。';
+  }
+  // 包装所有写操作：改动即时落盘后自动更新 Excel
+  ['punch','saveRecord','removeRecord','setDayType','saveSettings','recalcMonth','mergeImport','clearAll'].forEach(function(fn){
+    if(typeof D[fn] !== 'function') return;
+    var orig = D[fn];
+    D[fn] = function(){ var r = orig.apply(D, arguments); scheduleAuto(); return r; };
+  });
+  $('autoToggle').onchange = function(){
+    var on = this.checked, c = asCfg();
+    if(on && !c.fileName){ this.checked = false; $('chooseFolder').click(); return; }
+    asSet({ enabled:on });
+    if(on) asSync(true);
+    toast(on ? '已开启自动保存' : '已关闭自动保存');
+  };
+  $('chooseFolder').onclick = function(){
+    if(!window.showSaveFilePicker){ toast('当前浏览器不支持选择保存位置'); return; }
+    var opts = {
+      suggestedName: asFileName(state.year),
+      types: [{ description:'Excel 表格', accept:{'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':['.xlsx']} }]
+    };
+    window.showSaveFilePicker(opts).then(function(h){
+      return asSaveHandle(h).then(function(){
+        asSet({ fileName:h.name, enabled:true, lastOk:true, lastMsg:'已选择保存位置', lastTime:asNow() });
+        renderAuto(); toast('已选择：' + h.name);
+        return asSync(true);
+      });
+    }).catch(function(e){ if(!e || e.name !== 'AbortError') toast('选择失败：' + ((e && e.message) || e)); });
+  };
+  $('resetFolder').onclick = function(){
+    asClearHandle().then(function(){
+      asSet({ fileName:'', enabled:false, lastOk:true, lastMsg:'已改为浏览器下载目录', lastTime:asNow() });
+      renderAuto(); toast('已改为浏览器下载目录');
+    });
+  };
+  $('saveBase').onclick = function(){
+    var n = ($('autoBase').value || '').trim();
+    if(!n){ toast('文件名不能为空'); return; }
+    if(/[\\/:*?"<>|]/.test(n)){ toast('文件名不能包含 \\ / : * ? " < > |'); return; }
+    asSet({ baseName:n }); renderAuto();
+    toast('文件名已改为 ' + n + '_年份.xlsx；再点一次「选择文件夹」即可应用到已保存的表格');
+  };
+  $('syncNow').onclick = function(){
+    asSync(true).then(function(r){ if(r && r.ok) toast('已更新 ' + r.name); });
+  };
+
   // ---------- 设置页 ----------
   function renderSettings(){
     var s=D.getSettings();
@@ -529,7 +702,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     try{ ['dusk_records_v1','dusk_settings_v1','dusk_overrides_v1','dusk_meta_v1'].forEach(function(k){
       var v=localStorage.getItem(k); if(v)bytes+=v.length; }); }catch(e){}
     $('usage').textContent='当前约 '+(bytes/1024).toFixed(1)+' KB，全部保存在本机浏览器。';
-    $('exportInfo').textContent='将生成 '+D.fileNameFor(state.year)+'（含 13 个工作表）。';
+    renderAuto();
   }
   $('saveParams').onclick=function(){
     var off=$('setOff').value, ded=Number($('setDeduct').value);
@@ -542,10 +715,10 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       var buf=D.buildYearXlsx(state.year);
       var blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
       var url=URL.createObjectURL(blob), a=document.createElement('a');
-      a.href=url; a.download=D.fileNameFor(state.year);
+      a.href=url; a.download=asFileName(state.year);
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
       setTimeout(function(){ URL.revokeObjectURL(url); },1500);
-      toast('已导出 '+D.fileNameFor(state.year));
+      toast('已导出 '+asFileName(state.year));
     }catch(e){ toast('导出失败：'+e.message); }
   };
   $('importXlsxBtn').onclick=function(){ $('importFile').click(); };
