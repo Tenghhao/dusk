@@ -1,5 +1,5 @@
 /* Dusk Service Worker - offline cache */
-var CACHE = 'dusk-public-v2';
+var CACHE = 'dusk-public-v5';
 var ASSETS = ['./', './index.html', './core.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', function (e) {
   self.skipWaiting();
