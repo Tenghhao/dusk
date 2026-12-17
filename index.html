@@ -195,7 +195,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
           <input type="checkbox" id="autoToggle" style="width:22px;height:22px;accent-color:var(--primary)">
         </div>
         <p class="muted" id="asMode" style="margin:0;line-height:1.6;font-size:12px">检测浏览器能力中…</p>
-        <p class="muted" style="margin:8px 0 0;line-height:1.6">开启后，每次打卡、修改、删除记录都会自动更新 Excel，一个自然年一个文件（年度汇总 + 12 个月明细），无需手动导出。</p>
+        <p class="muted" id="autoDesc" style="margin:8px 0 0;line-height:1.6">开启后，每次打卡、修改、删除记录都会自动更新 Excel，一个自然年一个文件（年度汇总 + 12 个月明细），无需手动导出。</p>
 
         <p class="muted" style="margin:14px 0 2px">保存位置</p>
         <p class="muted" id="autoFolder" style="margin:0;color:var(--text);font-size:14px">检测中…</p>
@@ -227,6 +227,16 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
 
         <p class="muted" id="autoStatus" style="margin:14px 0 0;line-height:1.5">尚未生成，有数据变化时自动生成</p>
         <p class="muted" id="autoPath" style="margin:4px 0 0;color:var(--primary);font-size:12px"></p>
+
+        <div id="iosAutoRow" class="setting" style="display:none;border-bottom:0;padding:12px 0 0;align-items:flex-start">
+          <span style="font-size:13px;line-height:1.5">每次打卡自动弹出「存储到文件」面板（默认关闭）</span>
+          <input type="checkbox" id="iosAutoChk" style="width:22px;height:22px;flex:0 0 auto;accent-color:var(--primary)">
+        </div>
+        <p class="muted" id="iosAutoHint" style="display:none;margin:6px 0 0;font-size:11px;line-height:1.6"></p>
+        <div id="snapBox" style="display:none;margin:12px 0 0;padding:8px 10px;border-radius:10px;background:rgba(128,128,128,.08)">
+          <p class="muted" style="margin:0 0 2px;font-size:11px;line-height:1.6">浏览器内自动快照：每次打卡/改记录自动新建一份，只保留最近 3 份，更早的自动删除（仅存在本机浏览器，不占「文件」App 文件夹）</p>
+          <div id="snapList" class="muted" style="margin:0;font-size:12px;line-height:1.7"></div>
+        </div>
         <button class="btn block soft" id="syncNow">立即更新一次</button>
         <button class="btn block soft" id="changeMode" style="margin-top:10px">更改保存方式</button>
         <p class="muted" style="margin:8px 0 0;font-size:11px;line-height:1.5">记录始终即时存在本机浏览器，清除浏览器数据会丢失，请偶尔用「立即更新一次」把最新表格存到你自己选的位置。</p>
@@ -270,7 +280,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
         <button class="btn block danger" id="clearAll">清空全部数据</button>
       </div>
       <div class="card">
-        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版 · <b id="appVer">v7</b><br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
+        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版 · <b id="appVer">v10</b><br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
       </div>
     </section>
   </main>
@@ -692,6 +702,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       fileName: c.fileName||'',
       folderLabel: c.folderLabel||'',
       mode: c.mode||'',
+      iosAutoShare: c.iosAutoShare===true,
       lastTime: c.lastTime||'', lastMsg: c.lastMsg||'', lastOk: c.lastOk!==false
     };
   }
@@ -709,7 +720,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   function asFileName(year){ return asCfg().baseName+'_'+year+'.xlsx'; }
   function asStamp(){
     var d=new Date(), p=function(n){ return n<10?'0'+n:''+n; };
-    return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes());
+    return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds());
   }
   // iPhone / iPad 的系统「存储到文件」遇到同名文件只会另存为 (1)(2)，不会覆盖用户文件；
   // 导出名带上日期时间，避免出现 (1)(2) 这类后缀，也便于认出最新快照。
@@ -777,17 +788,74 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       }).then(function(){ return {ok:true,msg:'已自动更新',name:h.name,year:year}; });
     });
   }
-  // OPFS：浏览器私有文件系统，作为「浏览器内始终最新的一份 Excel」，iOS/旧鸿蒙可用
+  // OPFS：浏览器私有文件系统。每次改动自动生成一份带时间戳的新快照，只保留最近 3 份，更早的自动删除。
+  // 注意：这是浏览器内部存储，不是「文件」App 里的文件夹；网页无权删除用户文件夹里的旧文件。
+  var AS_SNAP_DIR='dusk_snapshots', AS_SNAP_KEEP=3;
+  function asSnapStamp(name){
+    var m=/[_-](\d{8})-(\d{6})\.xlsx$/i.exec(name||'');
+    return m?(m[1]+m[2]):'';
+  }
+  function asIterate(iter,fn){
+    return new Promise(function(res){
+      if(!iter){ res(); return; }
+      function next(){
+        Promise.resolve(iter.next()).then(function(r){
+          if(r.done){ res(); return; }
+          try{ fn(r.value); }catch(e){}
+          next();
+        }).catch(function(){ res(); });
+      }
+      next();
+    });
+  }
+  function asSnapDir(create){
+    if(!asCaps.opfs) return Promise.reject(new Error('浏览器不支持内部存储'));
+    return navigator.storage.getDirectory().then(function(root){
+      return root.getDirectoryHandle(AS_SNAP_DIR,{create:!!create});
+    });
+  }
+  function asSnapListFromDir(dir){
+    var arr=[], iter=null, viaEntries=false;
+    try{
+      if(dir.values){ iter=dir.values(); }
+      else if(dir.entries){ iter=dir.entries(); viaEntries=true; }
+    }catch(e){}
+    return asIterate(iter,function(v){
+      var h=viaEntries?(v&&v[1]):v;
+      if(h && (!h.kind || h.kind==='file') && /\.xlsx$/i.test(h.name||'')) arr.push({name:h.name,stamp:asSnapStamp(h.name)});
+    }).then(function(){
+      arr.sort(function(a,b){ return (b.stamp||b.name).localeCompare(a.stamp||a.name); });
+      return arr;
+    });
+  }
+  function asListSnaps(){
+    if(!asCaps.opfs) return Promise.resolve([]);
+    return asSnapDir(false).then(asSnapListFromDir).catch(function(){ return []; });
+  }
+  function asPruneSnaps(dir){
+    return asSnapListFromDir(dir).then(function(arr){
+      var chain=Promise.resolve();
+      arr.slice(AS_SNAP_KEEP).forEach(function(x){
+        chain=chain.then(function(){ return dir.removeEntry(x.name).catch(function(){}); });
+      });
+      return chain.then(function(){ return Math.min(arr.length,AS_SNAP_KEEP); });
+    }).catch(function(){ return 0; });
+  }
   function asMirror(){
     if(!asCaps.opfs) return Promise.resolve({ok:true,mirror:false,
       msg:asCaps.ios?'记录已即时存本机；点「保存到文件」把 Excel 存进「文件」App':'记录已即时存本机；点「立即更新一次」导出 Excel'});
-    return navigator.storage.getDirectory().then(function(root){
-      return root.getFileHandle(asFileName(state.year),{create:true});
+    var year=state.year, name=asCfg().baseName+'_'+year+'_'+asStamp()+'.xlsx', dir=null;
+    return asSnapDir(true).then(function(d){
+      dir=d; return dir.getFileHandle(name,{create:true});
     }).then(function(fh){ return fh.createWritable(); }).then(function(w){
-      var buf=D.buildYearXlsx(state.year);
+      var buf=D.buildYearXlsx(year);
       return w.write(new Blob([buf],{type:XLSX_MIME})).then(function(){ return w.close(); });
-    }).then(function(){ return {ok:true,msg:asCaps.ios?'浏览器内已更新最新版；点「保存到文件」存进「文件」App':'浏览器内已自动更新最新版本'}; })
-      .catch(function(err){ return {ok:false,msg:'内部镜像失败：'+((err&&err.message)||err)}; });
+    }).then(function(){
+      return asPruneSnaps(dir);
+    }).then(function(kept){
+      return {ok:true,mirror:true,name:name,kept:kept,
+        msg:'已自动新建快照（浏览器内保留最近 '+AS_SNAP_KEEP+' 份，更早的已自动删除）'};
+    }).catch(function(err){ return {ok:false,msg:'内部快照失败：'+((err&&err.message)||err)}; });
   }
   function asSyncAuto(c,ask){
     if(!c.fileName) return Promise.resolve({ok:false,msg:'请先点「选择文件夹」设置保存位置'});
@@ -812,7 +880,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       renderAuto(); return {ok:false,msg:'保存失败'};
     });
   }
-  function scheduleAuto(){ clearTimeout(asTimer); asTimer=setTimeout(function(){ asSync(false); },600); }
+  function scheduleAuto(){ clearTimeout(asTimer); asTimer=setTimeout(function(){ asSync(false); },250); }
 
   // 统一导出：iOS/旧鸿蒙走系统分享面板（内含「存储到文件」，可自由选目录+改名），否则用下载
   function asDoDownload(name,buf){
@@ -895,27 +963,67 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     if(document.activeElement!==$('autoBase')) $('autoBase').value=c.baseName;
     $('autoSuffix').textContent=asIosNamed()?('_'+state.year+'_'+asStamp()+'.xlsx'):('_'+state.year+'.xlsx');
     var st=$('autoStatus');
+    var iosShare = !!(asCaps.ios && !iw && m==='share');
+    var ias=$('iosAutoRow'), iac=$('iosAutoChk'), iah=$('iosAutoHint');
+    if(ias){
+      ias.style.display = iosShare ? 'flex' : 'none';
+      iah.style.display = iosShare ? 'block' : 'none';
+      if(iosShare){
+        iac.checked = !!c.iosAutoShare;
+        iah.textContent = c.iosAutoShare
+          ? '已开启：每次打卡/改记录会自动弹出系统面板，点「存储到文件」→ 选文件夹 →「存储」后会新增一份带时间戳的快照（iPhone 不允许网页直接写入或覆盖已有文件）。旧快照需在「文件」App 里手动删除；浏览器内会自动保留最近 3 份。'
+          : '已关闭（默认）：点一键打卡后自动在本机浏览器内保存新的 Excel 快照，只保留最近 3 份、更早的自动删除，全程不弹任何面板。需要放进「文件」App 时再手动点下方按钮导出（iPhone 每次导出仍是新文件，旧文件需手动删）。';
+      }
+    }
     st.textContent = iw
       ? ('微信内置浏览器不能保存位置：请换 Safari 打开本页（上方有「复制网址」）'
          +(c.lastTime?('　·　'+c.lastMsg+' '+c.lastTime):''))
       : ((c.lastTime?(c.lastMsg+' · '+c.lastTime):'尚未生成，有数据变化时自动生成')
          +(asNeedReauth?'（需重新授权）':'')
-         +(asCaps.ios&&m!=='auto'?(asIosAutoShareReady()
-             ?'　·　iPhone 打卡/保存后会自动弹出「存储到文件」面板，点「存储」即更新最新版'
-             :'　·　iPhone 改完记录后点「保存到文件」把最新版存进「文件」App'):''));
+         +(iosShare
+             ? (c.iosAutoShare
+                 ?'　·　每次打卡自动弹系统面板；浏览器内快照保留最近 3 份'
+                 :'　·　打卡后自动保存浏览器内 Excel 快照（保留最近 3 份，无弹窗）；需要放进「文件」App 时手动导出')
+             :''));
+    var ad=$('autoDesc');
+    if(ad){
+      ad.textContent = (m==='auto')
+        ? '开启后，每次打卡、修改、删除记录都会自动写入已记住的 Excel，一个自然年一个文件（年度汇总 + 12 个月明细），无需手动导出。'
+        : (iosShare
+            ? '开启后，每次打卡、修改、删除记录都会自动在本机浏览器内新建一份 Excel 快照，只保留最近 3 份、更早的自动删除，全程不弹面板、无额外操作。iPhone 系统不允许网页改写或删除「文件」App 里的 Excel，需要放进文件夹时请手动点「保存到文件（导出新快照）」。'
+            : '开启后，每次打卡、修改、删除记录都会自动新建一份快照，只保留最近 3 份、更早的自动删除。');
+    }
     st.style.color=c.lastOk&&!asNeedReauth?'':'var(--danger)';
     $('autoPath').textContent=(c.lastOk&&(c.fileName||c.folderLabel))?('当前文件：'+asFileName(state.year)):'';
-    $('syncNow').textContent=(m==='auto')?'立即更新一次':'保存到文件 / 立即更新一次';
+    $('syncNow').textContent=(m==='auto')?'立即更新一次':(iosShare?'保存到文件（导出新快照）':'保存到文件 / 立即更新一次');
     $('exportInfo').textContent = asIosNamed()
-      ? ('本次将生成 '+asExportName(state.year)+'（含 13 个工作表；iPhone 系统每次另存新文件，文件名自动带日期时间，不会出现 (1)(2)）')
+      ? ('本次将生成 '+asExportName(state.year)+'（含 13 个工作表）。浏览器内会自动保留最近 3 份快照；iPhone 系统只能另存新文件，无法覆盖或删除「文件」App 里的旧表，旧快照需手动删除。')
       : ('将生成 '+asFileName(state.year)+'（含 13 个工作表）。');
+    renderSnaps();
     if(typeof renderDevice==='function') renderDevice();
+  }
+  var asSnapSeq=0;
+  function renderSnaps(){
+    var box=$('snapBox'), list=$('snapList');
+    if(!box||!list) return;
+    var show=!!(asCaps && asCaps.opfs && asMode()!=='auto' && !asIOSWechat());
+    box.style.display=show?'block':'none';
+    if(!show) return;
+    var seq=++asSnapSeq;
+    asListSnaps().then(function(arr){
+      if(seq!==asSnapSeq) return;
+      if(!arr.length){ list.textContent='（尚无快照，改动一次记录后自动生成）'; return; }
+      list.innerHTML=arr.map(function(x,i){
+        var t=x.stamp?x.stamp.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/,'$1-$2-$3 $4:$5:$6'):x.name;
+        return '<div>'+esc(t)+(i===0?'（最新）':'')+'</div>';
+      }).join('');
+    });
   }
   // iPhone / iPad 的 Safari 不允许网页在后台静默写「文件」App 里的 Excel，
   // 但允许在用户点击的同步调用栈里唤起「存储到文件」面板：
   // 一键下班 / 保存记录 / 改日期类型 / 删除记录 后立即弹出面板，点「存储」即更新最新版。
   function asIosAutoShareReady(){
-    return !!(asCaps && asCaps.ios && !asIOSWechat() && asCaps.share && asMode()==='share' && asCfg().enabled);
+    return !!(asCaps && asCaps.ios && !asIOSWechat() && asCaps.share && asMode()==='share' && asCfg().enabled && asCfg().iosAutoShare);
   }
   var AS_SHARE_FNS={ punch:1, saveRecord:1, setDayType:1, removeRecord:1 };
   // 包装所有写操作：改动即时落盘后自动更新 Excel（auto 档写文件，iOS 弹存储面板，其余档更新内部镜像）
@@ -937,6 +1045,11 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     asSet({enabled:on});
     if(on) asSync(true);
     toast(on?'已开启自动保存':'已关闭自动保存');
+  };
+  $('iosAutoChk').onchange=function(){
+    var on=this.checked;
+    asSet({iosAutoShare:on}); renderAuto();
+    toast(on?'已开启：每次打卡后自动弹出存储面板（会新增快照）':'已关闭：打卡后自动保存浏览器内 Excel（只留 3 份），不弹面板');
   };
   $('chooseFolder').onclick=function(){
     var c=asCfg();
@@ -991,11 +1104,11 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       : (asIosNamed()
           ? '文件名前缀已改为 '+n+'（iPhone 导出为 '+n+'_年份_日期-时间.xlsx）'
           : '文件名已改为 '+n+'_年份.xlsx，下次保存即生效'));
-    if(asMode()!=='auto') asMirror();
+    if(asMode()!=='auto') asMirror().then(function(){ renderSnaps(); });
   };
   $('syncNow').onclick=function(){
     if(asMode()==='auto') asSync(true).then(function(r){ if(r&&r.ok) toast('已更新 '+(r.name||asFileName(state.year))); });
-    else { asMirror(); asExport().then(function(r){ if(r&&r.ok) toast('已保存到所选位置'); }); }
+    else { asMirror().then(function(){ renderSnaps(); }); asExport().then(function(r){ if(r&&r.ok) toast('已保存到所选位置'); }); }
   };
   function asPickMode(){
     var cur=asMode(), acts=[{text:'取消',cls:'soft'}];
@@ -1012,7 +1125,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   // ---------- 设备与配置：可见化、改名、档案列表、配置导入导出 ----------
   function renderDevice(){
     var d=asDevice(), p=asProfiles(), capsMode=asCaps?asCaps.mode:'auto';
-    $('devInfo').innerHTML='当前设备：<b>'+esc(d.name||d.platform)+'</b>　标识 '+esc(String(d.id).slice(0,8))+'　版本 v7'
+    $('devInfo').innerHTML='当前设备：<b>'+esc(d.name||d.platform)+'</b>　标识 '+esc(String(d.id).slice(0,8))+'　版本 v10'
       +'<br>平台：'+esc(d.platform)+'　保存方式：'+esc(asModeName(asMode()))
       +'<br><span style="font-size:11px">下次打开由「同一网址 + 本浏览器本地存储」自动认出这套配置。</span>'
       +(asIOSWechat()?'<br><span style="font-size:11px;color:var(--danger)">当前是微信内置浏览器：换 Safari 后属于另一套设备档案，记录与配置不共通。</span>':'');
@@ -1087,8 +1200,8 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
         if(r&&r.ok) asSet({lastOk:true,lastMsg:'已自动更新',lastTime:asNow()});
         renderAuto();
       }).catch(function(){});
-    }else if(c.enabled){
-      asMirror().then(function(r){ if(r&&r.ok&&r.mirror!==false){ asSet({lastOk:true,lastMsg:r.msg,lastTime:asNow()}); renderAuto(); } });
+    }else{
+      renderSnaps();
     }
   }
 
