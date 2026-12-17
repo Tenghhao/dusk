@@ -281,7 +281,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
         <button class="btn block danger" id="clearAll">清空全部数据</button>
       </div>
       <div class="card">
-        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版 · <b id="appVer">v12</b><br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
+        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版 · <b id="appVer">v15</b><br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
       </div>
     </section>
   </main>
@@ -741,7 +741,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     return asIosNamed() ? (c.baseName+'_'+year+'_'+asStamp()+'.xlsx') : asFileName(year);
   }
   function asYearOfHandle(h){
-    var m=/_(\d{4})\.xlsx$/i.exec(h&&h.name?h.name:'');
+    var m=/_(\d{4})\.xlsx$/i.exec(asPlainName(h&&h.name))||/_(\d{4})\.xlsx/i.exec(asPlainName(h&&h.name));
     return m?Number(m[1]):new Date().getFullYear();
   }
   function asOpenDB(){
@@ -790,13 +790,29 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   }
   function asWriteTo(h,ask){
     var year=asYearOfHandle(h);
-    return asPerm(h,ask).then(function(ok){
-      if(!ok){ asNeedReauth=true; return {ok:false,msg:'保存权限已失效，点「立即更新一次」恢复授权'}; }
-      asNeedReauth=false;
+    // 直接写；权限确实无效时 createWritable 会抛 NotAllowedError
+    var writeNow=function(){
       return h.createWritable().then(function(w){
         var buf=D.buildYearXlsx(year);
         return w.write(new Blob([buf],{type:XLSX_MIME})).then(function(){ return w.close(); });
-      }).then(function(){ return {ok:true,msg:'已自动更新',name:h.name,year:year}; });
+      }).then(function(){
+        asNeedReauth=false;
+        return {ok:true,msg:'已自动更新',name:asPlainName(h.name),year:year};
+      }).catch(function(err){
+        var nm=(err&&err.name)||'';
+        if(nm==='NotAllowedError'||nm==='SecurityError'){
+          asNeedReauth=true;
+          return {ok:false,msg:'保存权限已失效，点「立即更新一次」恢复授权'};
+        }
+        return Promise.reject(err);
+      });
+    };
+    // 自动同步（ask=false）不再先问 queryPermission：部分浏览器（如华为浏览器）重新打开后
+    // queryPermission 返回 prompt，但句柄实际可写，先拦下会导致打卡后 Excel 始终不更新。
+    if(!ask) return writeNow();
+    return asPerm(h,true).then(function(ok){
+      if(!ok){ asNeedReauth=true; return {ok:false,msg:'保存权限已失效，点「立即更新一次」恢复授权'}; }
+      return writeNow();
     });
   }
   // OPFS：浏览器私有文件系统。每次改动自动生成一份带时间戳的新快照，只保留最近 3 份，更早的自动删除。
@@ -828,30 +844,81 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   function asListSnaps(){
     return Promise.resolve(asSnapGet().map(function(n){ return {name:n,stamp:asSnapStamp(n)}; }));
   }
+  // 浏览器内快照是否可用：OPFS（iOS 26+/桌面浏览器）或 IndexedDB（iOS 26 以下的 Safari 有 OPFS 目录
+  // 却没有 createWritable，隐私模式也可能禁用 OPFS，统一用 IndexedDB 兜底）
+  function asSnapAvailable(){ return !!((asCaps && asCaps.opfs) || window.indexedDB); }
+  var AS_SNAP_DB='dusk_snaps_db', AS_SNAP_STORE='snaps';
+  function asSnapIdbOpen(){
+    return new Promise(function(res,rej){
+      if(!window.indexedDB){ rej(new Error('浏览器不支持 IndexedDB')); return; }
+      var r=indexedDB.open(AS_SNAP_DB,1);
+      r.onupgradeneeded=function(){ if(!r.result.objectStoreNames.contains(AS_SNAP_STORE)) r.result.createObjectStore(AS_SNAP_STORE); };
+      r.onsuccess=function(){ res(r.result); };
+      r.onerror=function(){ rej(r.error||new Error('IndexedDB 打开失败')); };
+    });
+  }
+  function asSnapIdbPut(name,data){
+    return asSnapIdbOpen().then(function(db){ return new Promise(function(res,rej){
+      var t=db.transaction(AS_SNAP_STORE,'readwrite');
+      t.objectStore(AS_SNAP_STORE).put({name:name,data:data,time:Date.now()},name);
+      t.oncomplete=function(){ res(); };
+      t.onerror=function(){ rej(t.error||new Error('快照写入失败')); };
+      t.onabort=function(){ rej(t.error||new Error('快照写入被中止（可能空间不足）')); };
+    });});
+  }
+  function asSnapIdbDel(names){
+    if(!names||!names.length) return Promise.resolve();
+    return asSnapIdbOpen().then(function(db){ return new Promise(function(res){
+      var t=db.transaction(AS_SNAP_STORE,'readwrite'), st=t.objectStore(AS_SNAP_STORE);
+      names.forEach(function(n){ try{ st.delete(n); }catch(e){} });
+      t.oncomplete=function(){ res(); }; t.onerror=function(){ res(); }; t.onabort=function(){ res(); };
+    });}).catch(function(){});
+  }
   function asMirror(){
-    if(!asCaps.opfs) return Promise.resolve({ok:true,mirror:false,
+    var year=state.year, name=asCfg().baseName+'_'+year+'_'+asStamp()+'.xlsx', old=asSnapGet();
+    if(!asSnapAvailable()) return Promise.resolve({ok:true,mirror:false,
       msg:asCaps.ios?'记录已即时存本机；点「保存到文件」把 Excel 存进「文件」App':'记录已即时存本机；点「立即更新一次」导出 Excel'});
-    var year=state.year, name=asCfg().baseName+'_'+year+'_'+asStamp()+'.xlsx', dir=null, old=asSnapGet();
-    return asSnapDir(true).then(function(d){
-      dir=d; return dir.getFileHandle(name,{create:true});
-    }).then(function(fh){ return fh.createWritable(); }).then(function(w){
-      var buf=D.buildYearXlsx(year);
-      return w.write(new Blob([buf],{type:XLSX_MIME})).then(function(){ return w.close(); });
-    }).then(function(){
+    var buf=null, built=false;
+    function buildBuf(){ if(!built){ buf=D.buildYearXlsx(year); built=true; } return buf; }
+    function done(backend,dir){
       var keep=[name].concat(old.filter(function(n){ return n!==name; })).slice(0,AS_SNAP_KEEP);
       var drop=old.filter(function(n){ return keep.indexOf(n)<0 && n!==name; });
-      var chain=Promise.resolve();
-      drop.forEach(function(n){
-        chain=chain.then(function(){
-          if(typeof dir.removeEntry!=='function') return null;
-          return dir.removeEntry(n).catch(function(){});
-        });
+      var clean=Promise.resolve();
+      if(backend==='opfs' && dir && typeof dir.removeEntry==='function'){
+        drop.forEach(function(n){ clean=clean.then(function(){ return dir.removeEntry(n).catch(function(){}); }); });
+      } else if(backend==='idb'){
+        clean=asSnapIdbDel(drop);
+      }
+      return clean.then(function(){
+        asSnapSet(keep);
+        return {ok:true,mirror:true,backend:backend,name:name,kept:keep.length,
+          msg:'已自动新建快照（浏览器内保留最近 '+AS_SNAP_KEEP+' 份，更早的已自动删除）'};
       });
-      return chain.then(function(){ asSnapSet(keep); return keep.length; });
-    }).then(function(kept){
-      return {ok:true,mirror:true,name:name,kept:kept,
-        msg:'已自动新建快照（浏览器内保留最近 '+AS_SNAP_KEEP+' 份，更早的已自动删除）'};
-    }).catch(function(err){
+    }
+    function writeIDB(){
+      try{ buildBuf(); }catch(e){ return Promise.reject(e); }
+      return asSnapIdbPut(name,buf).then(function(){ return done('idb'); });
+    }
+    function writeOPFS(dir){
+      return dir.getFileHandle(name,{create:true}).then(function(fh){
+        if(!fh || typeof fh.createWritable!=='function'){ var e0=new Error('createWritable 不可用'); e0.code='NO_WRITABLE'; throw e0; }
+        return fh.createWritable().then(function(w){
+          var b=buildBuf();
+          return w.write(new Blob([b],{type:XLSX_MIME})).then(function(){ return w.close(); });
+        });
+      }).then(function(){ return done('opfs',dir); });
+    }
+    var p;
+    if(!asCaps.opfs) p=writeIDB();
+    else p=asSnapDir(true).then(function(dir){
+      return writeOPFS(dir).catch(function(){
+        // 清理可能残留的半成品，再用 IndexedDB 写快照
+        var clean=Promise.resolve();
+        if(typeof dir.removeEntry==='function'){ clean=Promise.resolve(dir.removeEntry(name)).catch(function(){}); }
+        return clean.then(function(){ return writeIDB(); });
+      });
+    }, function(){ return writeIDB(); });
+    return p.catch(function(err){
       // 写入失败时不要把失败的名字记进名单
       asSnapSet(old);
       return {ok:false,msg:'内部快照失败：'+((err&&err.message)||err)};
@@ -864,8 +931,11 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       return asWriteTo(h,ask);
     });
   }
+  var asPending=false;
   function asSync(manual){
-    if(asBusy) return Promise.resolve(null);
+    // 上一次写入还没结束时不丢弃本次请求，记为待写，写完立即补写一次（避免打卡后紧接着
+    // 点「保存记录」的那次同步被吞掉，导致 Excel 缺最新数据）
+    if(asBusy){ asPending=true; return Promise.resolve(null); }
     var c=asCfg();
     if(!c.enabled&&!manual) return Promise.resolve(null);
     asBusy=true;
@@ -873,11 +943,15 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     return Promise.resolve(p).then(function(r){
       asBusy=false;
       if(r&&r.msg){ asSet({lastOk:!!r.ok,lastMsg:r.msg,lastTime:asNow()}); }
-      renderAuto(); return r;
+      renderAuto();
+      if(asPending){ asPending=false; scheduleAuto(); }
+      return r;
     }).catch(function(err){
       asBusy=false;
       asSet({lastOk:false,lastMsg:'保存失败：'+((err&&err.message)||err),lastTime:asNow()});
-      renderAuto(); return {ok:false,msg:'保存失败'};
+      renderAuto();
+      if(asPending){ asPending=false; scheduleAuto(); }
+      return {ok:false,msg:'保存失败'};
     });
   }
   function scheduleAuto(){ clearTimeout(asTimer); asTimer=setTimeout(function(){ asSync(false); },250); }
@@ -1014,7 +1088,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   function renderSnaps(){
     var box=$('snapBox'), list=$('snapList');
     if(!box||!list) return;
-    var show=!!(asCaps && asCaps.opfs && asMode()!=='auto' && !asIOSWechat());
+    var show=!!(asSnapAvailable() && asMode()!=='auto' && !asIOSWechat());
     box.style.display=show?'block':'none';
     if(!show) return;
     var seq=++asSnapSeq;
@@ -1131,7 +1205,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   };
   $('syncNow').onclick=function(){
     if(asMode()==='auto') asSync(true).then(function(r){ if(r&&r.ok) toast('保存成功'); });
-    else { asMirror().then(function(){ renderSnaps(); }); asExport().then(function(r){ if(r&&r.ok) toast('已保存到所选位置'); }); }
+    else { asSync(true).then(function(){ renderSnaps(); },function(){}); asExport().then(function(r){ if(r&&r.ok) toast('已保存到所选位置'); }); }
   };
   function asPickMode(){
     var cur=asMode(), acts=[{text:'取消',cls:'soft'}];
@@ -1150,7 +1224,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   // ---------- 设备与配置：可见化、改名、档案列表、配置导入导出 ----------
   function renderDevice(){
     var d=asDevice(), p=asProfiles(), capsMode=asCaps?asCaps.mode:'auto';
-    $('devInfo').innerHTML='当前设备：<b>'+esc(d.name||d.platform)+'</b>　标识 '+esc(String(d.id).slice(0,8))+'　版本 v12'
+    $('devInfo').innerHTML='当前设备：<b>'+esc(d.name||d.platform)+'</b>　标识 '+esc(String(d.id).slice(0,8))+'　版本 v15'
       +'<br>平台：'+esc(d.platform)+'　保存方式：'+esc(asModeName(asMode()))
       +'<br><span style="font-size:11px">下次打开由「同一网址 + 本浏览器本地存储」自动认出这套配置。</span>'
       +(asWechat()?'<br><span style="font-size:11px;color:var(--danger)">当前是微信内置浏览器：换'+asWechatTip()+'后属于另一套设备档案，记录与配置不共通。</span>':'');
@@ -1212,9 +1286,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   // 启动：识别能力、恢复句柄、自动寻址并续写一次
   function asBoot(){
     asCaps=asCapsDetect();
-    $('installHint').textContent = asCaps.ios
-      ? 'iPhone / iPad 请在 Safari 点底部「分享」→「添加到主屏幕」；微信内置浏览器不能添加。注意：主屏幕图标与 Safari 的本地数据互相独立，请固定一个入口使用。'
-      : '用浏览器菜单里的「添加到桌面 / 添加到主屏幕」把 Dusk 放到桌面。';
+    if(typeof renderInstallHint==='function') renderInstallHint();
     var dev=asDevice();
     if(!asProfile(dev.id)) asWriteProfile(dev.id,{ name:dev.name||dev.platform, platform:dev.platform });
     var c=asCfg();
@@ -1238,6 +1310,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     try{ ['dusk_records_v1','dusk_settings_v1','dusk_overrides_v1','dusk_meta_v1'].forEach(function(k){
       var v=localStorage.getItem(k); if(v)bytes+=v.length; }); }catch(e){}
     $('usage').textContent='当前约 '+(bytes/1024).toFixed(1)+' KB，全部保存在本机浏览器。';
+    if(typeof renderInstallHint==='function') renderInstallHint();
     renderAuto();
   }
   $('saveParams').onclick=function(){
@@ -1287,17 +1360,62 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   };
 
   // PWA 添加到桌面
+  // 说明：只有 Chromium 系浏览器会派发 beforeinstallprompt；华为鸿蒙浏览器（ArkWeb）等
+  // 往往不派发或 prompt() 静默无效。所以点按钮必须有确定响应：能用系统弹窗就走系统弹窗
+  // （带超时/秒退兜底），否则一律弹出「如何添加到桌面」的分步引导，不再出现点了没反应。
   var installPrompt=null;
-  window.addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); installPrompt=e;
-    $('installHint').textContent='点击下面按钮，把 Dusk 放到手机桌面，以后一点图标就打开。'; });
-  $('installBtn').onclick=function(){
-    if(installPrompt){ installPrompt.prompt(); installPrompt.userChoice.then(function(r){
-      if(r.outcome==='accepted')toast('已添加到桌面'); installPrompt=null; }); }
-    else {
-      var isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
-      if(isIOS) dialog('添加到桌面','在 Safari 点底部「分享」→「添加到主屏幕」。',[{text:'知道了'}]);
-      else dialog('添加到桌面','用浏览器菜单里的「添加到桌面 / 添加到主屏幕」把 Dusk 放到桌面。',[{text:'知道了'}]);
+  function isStandalone(){
+    try{ return !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone===true; }catch(e){ return false; }
+  }
+  function installGuide(){
+    var isIOS=!!(asCaps&&asCaps.ios), ua=navigator.userAgent||'', html;
+    if(asWechat()){
+      html='微信内置浏览器不能添加到桌面。请点右上角「···」→「'+(isIOS?'在 Safari 中打开':'在浏览器中打开')+'」，在系统浏览器里再添加。<br><br>'
+        +(isIOS?'Safari：底部「分享」→「添加到主屏幕」。':'华为浏览器：页面右下角「∷」→「添加至桌面」。');
+    }else if(isIOS){
+      html='在 Safari 里：<br>1. 点底部中间的「分享」按钮（方框带向上箭头）<br>2. 在列表里选「添加到主屏幕」<br>3. 右上角点「添加」<br><br>添加后桌面会出现 Dusk 图标，与 Safari 共用同一份记录。';
+    }else if(/HuaweiBrowser|HarmonyOS|HMSCore/i.test(ua)){
+      html='华为浏览器：<br>1. 点页面右下角「∷」（四个点；旧版是右上角「···」）<br>2. 选「添加至桌面」（旧版鸿蒙是「添加至」→「桌面」）<br>3. 确认名称后点 ✔ / 添加<br><br>也可以从「我的 → 书签」长按 Dusk 选「添加至桌面」。';
+    }else{
+      html='点浏览器菜单（右上角「⋮」或底部「≡」）→「添加到主屏幕 / 安装应用」，再点「添加」。';
     }
+    dialog('添加到桌面', html, [{text:'知道了'}]);
+  }
+  function renderInstallHint(){
+    var st=isStandalone(), b=$('installBtn'), h=$('installHint');
+    if(st){
+      h.textContent='已从桌面图标打开，无需再添加。';
+      if(b) b.style.display='none';
+      return;
+    }
+    if(b) b.style.display='';
+    if(asCaps&&asCaps.ios) h.textContent='iPhone / iPad 请在 Safari 点底部「分享」→「添加到主屏幕」；微信内置浏览器不能添加。注意：主屏幕图标与 Safari 的本地数据互相独立，请固定一个入口使用。';
+    else if(asWechat()) h.textContent='微信内置浏览器不能添加到桌面，请换系统浏览器打开后再添加。';
+    else if(installPrompt) h.textContent='点下面按钮把 Dusk 放到手机桌面，以后一点图标就打开。';
+    else h.textContent='点下面按钮查看添加到桌面的步骤（华为鸿蒙浏览器：页面右下角「∷」→「添加至桌面」）。';
+  }
+  window.addEventListener('beforeinstallprompt',function(e){ e.preventDefault(); installPrompt=e;
+    if($('installBtn')) $('installBtn').style.display='';
+    $('installHint').textContent='点击下面按钮，把 Dusk 放到手机桌面，以后一点图标就打开。'; });
+  window.addEventListener('appinstalled',function(){ installPrompt=null; toast('添加成功'); });
+  $('installBtn').onclick=function(){
+    if(isStandalone()){ toast('已经从桌面打开'); return; }
+    if(!installPrompt || (asCaps&&asCaps.ios) || asWechat()){ installGuide(); return; }
+    var p=installPrompt, done=false, t0=Date.now();
+    var fallback=function(){ if(done) return; done=true; clearTimeout(watch); installPrompt=null; installGuide(); };
+    var watch=setTimeout(fallback, 3000);
+    try{
+      var pr=p.prompt();
+      if(pr && typeof pr.then==='function'){ pr.then(function(){}, function(){}); }
+      var choice=p.userChoice;
+      if(choice && typeof choice.then==='function'){
+        choice.then(function(res){
+          if(done) return; done=true; clearTimeout(watch); installPrompt=null;
+          if(res && res.outcome==='accepted'){ toast('添加成功'); }
+          else if(Date.now()-t0 < 900){ installGuide(); } // 秒退 = 实际没弹系统框，改给步骤引导
+        }, function(){ fallback(); });
+      }else{ fallback(); }
+    }catch(err){ fallback(); }
   };
   if('serviceWorker' in navigator && location.protocol.indexOf('http')===0){
     window.addEventListener('load',function(){ navigator.serviceWorker.register('./sw.js').catch(function(){}); });
