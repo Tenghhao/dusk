@@ -117,7 +117,8 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
 .dialog .acts{display:flex;gap:10px}
 .dialog .acts .btn{flex:1}
 .toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:rgba(0,0,0,.82);color:#fff;
-  padding:10px 18px;border-radius:20px;font-size:14px;z-index:80;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+  padding:10px 18px;border-radius:20px;font-size:14px;z-index:80;opacity:0;transition:opacity .2s;pointer-events:none;
+  max-width:calc(100vw - 48px);box-sizing:border-box;white-space:normal;word-break:break-word;line-height:1.5;text-align:center}
 .toast.show{opacity:1}
 .hidden{display:none!important}
 </style>
@@ -198,7 +199,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
         <p class="muted" id="autoDesc" style="margin:8px 0 0;line-height:1.6">开启后，每次打卡、修改、删除记录都会自动更新 Excel，一个自然年一个文件（年度汇总 + 12 个月明细），无需手动导出。</p>
 
         <p class="muted" style="margin:14px 0 2px">保存位置</p>
-        <p class="muted" id="autoFolder" style="margin:0;color:var(--text);font-size:14px">检测中…</p>
+        <p class="muted" id="autoFolder" style="margin:0;color:var(--text);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">检测中…</p>
         <div style="display:flex;gap:10px;margin-top:8px">
           <button class="btn sm" id="chooseFolder" style="flex:1;height:40px">选择文件夹</button>
           <button class="btn sm soft" id="resetFolder" style="height:40px;font-size:13px">重置</button>
@@ -280,7 +281,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
         <button class="btn block danger" id="clearAll">清空全部数据</button>
       </div>
       <div class="card">
-        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版 · <b id="appVer">v10</b><br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
+        <p class="muted" style="margin:0;line-height:1.6">Dusk · 永久本地版 · <b id="appVer">v12</b><br>数据只保存在这台设备的浏览器里，不联网、不上传。请定期导出 Excel 备份；清理浏览器数据会删除记录。</p>
       </div>
     </section>
   </main>
@@ -663,24 +664,26 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       wechat: /micromessenger/i.test(ua),
       download: 'download' in document.createElement('a')
     };
-    // 微信 iOS 的 WKWebView 偶尔声明 canShare，但弹出的不是系统「存储到文件」，
-    // 也不接受网页文件选择器：一律按「下载」档处理并引导到 Safari，避免静默卡住。
-    if(c.ios && c.wechat) c.share=false;
+    // 微信内置浏览器（iOS WKWebView / 安卓与鸿蒙 XWeb）会暴露 showSaveFilePicker 函数但调用即报错：
+    // 一律按「下载」档处理并引导到系统浏览器，避免误判为「自动写入」。
+    if(c.wechat){ c.save=false; c.dir=false; c.share=false; }
     c.mode = (c.secure && c.save && !c.ios) ? 'auto' : (c.share ? 'share' : 'download');
     return c;
   }
-  // iPhone 微信内置浏览器 = WKWebView，既没有文件选择器，Web Share 也被屏蔽，
-  // 且 localStorage / 设备档案与 Safari 互相独立：必须引导到 Safari 才能自由选位置。
+  // 微信内置浏览器：既不能可靠使用文件选择器，Web Share 也经常被屏蔽，
+  // 且 localStorage / 设备档案与系统浏览器互相独立：必须引导到系统浏览器才能自由选位置。
+  function asWechat(){ return !!(asCaps && asCaps.wechat); }
   function asIOSWechat(){ return !!(asCaps && asCaps.ios && asCaps.wechat); }
+  function asWechatTip(){ return asCaps&&asCaps.ios?'在 Safari 中打开':'在浏览器中打开'; }
   function asCopyUrl(){
-    var u=location.origin+location.pathname;
-    var ok=function(){ toast('网址已复制，粘贴到 Safari 打开即可'); };
+    var u=location.origin+location.pathname, tip=asWechatTip();
+    var ok=function(){ toast('网址已复制，粘贴到'+(asCaps&&asCaps.ios?' Safari':'浏览器')+'打开即可'); };
     var fallback=function(){
       try{
         var t=document.createElement('textarea'); t.value=u; t.style.position='fixed'; t.style.opacity='0';
         document.body.appendChild(t); t.select(); t.setSelectionRange(0,u.length);
         document.execCommand('copy'); document.body.removeChild(t); ok();
-      }catch(err){ dialog('手动复制网址','请长按复制下面网址，再到 Safari 打开：<br><b>'+esc(u)+'</b>',[{text:'知道了'}]); }
+      }catch(err){ dialog('手动复制网址','请长按复制下面网址，再到'+esc(tip)+'：<br><b>'+esc(u)+'</b>',[{text:'知道了'}]); }
     };
     try{ if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(ok,fallback); else fallback(); }
     catch(err){ fallback(); }
@@ -718,6 +721,14 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes());
   }
   function asFileName(year){ return asCfg().baseName+'_'+year+'.xlsx'; }
+  // 部分浏览器（华为浏览器）返回的句柄名是百分号编码（%E5%8A%A0...），显示前还原成中文；
+  // 还原失败或过长时截断，避免界面被长串撑爆。
+  function asPlainName(s){
+    var t=String(s==null?'':s);
+    if(/%[0-9A-Fa-f]{2}/.test(t)){ try{ t=decodeURIComponent(t); }catch(e){} }
+    return t;
+  }
+  function asShortName(s,max){ s=asPlainName(s); max=max||18; return s.length>max?(s.slice(0,max-1)+'…'):s; }
   function asStamp(){
     var d=new Date(), p=function(n){ return n<10?'0'+n:''+n; };
     return d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+'-'+p(d.getHours())+p(d.getMinutes())+p(d.getSeconds());
@@ -790,23 +801,23 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   }
   // OPFS：浏览器私有文件系统。每次改动自动生成一份带时间戳的新快照，只保留最近 3 份，更早的自动删除。
   // 注意：这是浏览器内部存储，不是「文件」App 里的文件夹；网页无权删除用户文件夹里的旧文件。
-  var AS_SNAP_DIR='dusk_snapshots', AS_SNAP_KEEP=3;
+  // 用 localStorage 记录本机快照名单，不依赖各版本 Safari 的目录遍历 API，保证「留 3 份」在任何版本都可靠。
+  var AS_SNAP_DIR='dusk_snapshots', AS_SNAP_KEEP=3, AS_SNAP_KEY='dusk_snaps_v1';
   function asSnapStamp(name){
     var m=/[_-](\d{8})-(\d{6})\.xlsx$/i.exec(name||'');
     return m?(m[1]+m[2]):'';
   }
-  function asIterate(iter,fn){
-    return new Promise(function(res){
-      if(!iter){ res(); return; }
-      function next(){
-        Promise.resolve(iter.next()).then(function(r){
-          if(r.done){ res(); return; }
-          try{ fn(r.value); }catch(e){}
-          next();
-        }).catch(function(){ res(); });
-      }
-      next();
-    });
+  function asSnapStore(){
+    try{ return JSON.parse(localStorage.getItem(AS_SNAP_KEY)||'{}')||{}; }catch(e){ return {}; }
+  }
+  function asSnapGet(){
+    var a=asSnapStore()[asDevice().id];
+    return Object.prototype.toString.call(a)==='[object Array]'?a.slice():[];
+  }
+  function asSnapSet(arr){
+    var m=asSnapStore();
+    m[asDevice().id]=(arr||[]).slice(0,AS_SNAP_KEEP);
+    try{ localStorage.setItem(AS_SNAP_KEY,JSON.stringify(m)); }catch(e){}
   }
   function asSnapDir(create){
     if(!asCaps.opfs) return Promise.reject(new Error('浏览器不支持内部存储'));
@@ -814,48 +825,37 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       return root.getDirectoryHandle(AS_SNAP_DIR,{create:!!create});
     });
   }
-  function asSnapListFromDir(dir){
-    var arr=[], iter=null, viaEntries=false;
-    try{
-      if(dir.values){ iter=dir.values(); }
-      else if(dir.entries){ iter=dir.entries(); viaEntries=true; }
-    }catch(e){}
-    return asIterate(iter,function(v){
-      var h=viaEntries?(v&&v[1]):v;
-      if(h && (!h.kind || h.kind==='file') && /\.xlsx$/i.test(h.name||'')) arr.push({name:h.name,stamp:asSnapStamp(h.name)});
-    }).then(function(){
-      arr.sort(function(a,b){ return (b.stamp||b.name).localeCompare(a.stamp||a.name); });
-      return arr;
-    });
-  }
   function asListSnaps(){
-    if(!asCaps.opfs) return Promise.resolve([]);
-    return asSnapDir(false).then(asSnapListFromDir).catch(function(){ return []; });
-  }
-  function asPruneSnaps(dir){
-    return asSnapListFromDir(dir).then(function(arr){
-      var chain=Promise.resolve();
-      arr.slice(AS_SNAP_KEEP).forEach(function(x){
-        chain=chain.then(function(){ return dir.removeEntry(x.name).catch(function(){}); });
-      });
-      return chain.then(function(){ return Math.min(arr.length,AS_SNAP_KEEP); });
-    }).catch(function(){ return 0; });
+    return Promise.resolve(asSnapGet().map(function(n){ return {name:n,stamp:asSnapStamp(n)}; }));
   }
   function asMirror(){
     if(!asCaps.opfs) return Promise.resolve({ok:true,mirror:false,
       msg:asCaps.ios?'记录已即时存本机；点「保存到文件」把 Excel 存进「文件」App':'记录已即时存本机；点「立即更新一次」导出 Excel'});
-    var year=state.year, name=asCfg().baseName+'_'+year+'_'+asStamp()+'.xlsx', dir=null;
+    var year=state.year, name=asCfg().baseName+'_'+year+'_'+asStamp()+'.xlsx', dir=null, old=asSnapGet();
     return asSnapDir(true).then(function(d){
       dir=d; return dir.getFileHandle(name,{create:true});
     }).then(function(fh){ return fh.createWritable(); }).then(function(w){
       var buf=D.buildYearXlsx(year);
       return w.write(new Blob([buf],{type:XLSX_MIME})).then(function(){ return w.close(); });
     }).then(function(){
-      return asPruneSnaps(dir);
+      var keep=[name].concat(old.filter(function(n){ return n!==name; })).slice(0,AS_SNAP_KEEP);
+      var drop=old.filter(function(n){ return keep.indexOf(n)<0 && n!==name; });
+      var chain=Promise.resolve();
+      drop.forEach(function(n){
+        chain=chain.then(function(){
+          if(typeof dir.removeEntry!=='function') return null;
+          return dir.removeEntry(n).catch(function(){});
+        });
+      });
+      return chain.then(function(){ asSnapSet(keep); return keep.length; });
     }).then(function(kept){
       return {ok:true,mirror:true,name:name,kept:kept,
         msg:'已自动新建快照（浏览器内保留最近 '+AS_SNAP_KEEP+' 份，更早的已自动删除）'};
-    }).catch(function(err){ return {ok:false,msg:'内部快照失败：'+((err&&err.message)||err)}; });
+    }).catch(function(err){
+      // 写入失败时不要把失败的名字记进名单
+      asSnapSet(old);
+      return {ok:false,msg:'内部快照失败：'+((err&&err.message)||err)};
+    });
   }
   function asSyncAuto(c,ask){
     if(!c.fileName) return Promise.resolve({ok:false,msg:'请先点「选择文件夹」设置保存位置'});
@@ -893,13 +893,14 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     }catch(err){ return Promise.resolve({ok:false,msg:'导出失败：'+err.message}); }
   }
   function asDownload(name,buf){
-    if(asIOSWechat()){
+    if(asWechat()){
+      var tip=asWechatTip(), isIOS=!!(asCaps&&asCaps.ios), br=isIOS?'Safari':'系统浏览器';
       return new Promise(function(res){
-        dialog('iPhone 请改用 Safari 打开',
-          '微信内置浏览器不能自由选择文件夹，也无法把 Excel 存进「文件」App。<br><br>点右上角「···」→「在 Safari 中打开」，再点「选择文件夹 / 保存位置」，即可在系统「存储到文件」里自选目录、改文件名；Safari 会记住上次目录，下次自动回到同一位置。<br><br><b>注意：</b>微信与 Safari 的本地数据互相独立，设备配置与打卡记录不会共通。建议 iPhone 固定用 Safari（可「添加到主屏幕」）作为唯一入口。',
+        dialog('请改用'+tip,
+          '微信内置浏览器不能自由选择文件夹，也无法使用文件选择器。<br><br>请点右上角「···」→「'+tip+'」，再点「选择文件夹'+(isIOS?' / 保存位置':'')+'」，即可在系统里自选目录、改文件名；'+br+'会记住上次位置，下次自动回到同一目录。<br><br><b>注意：</b>微信与'+br+'的本地数据互相独立，设备配置与打卡记录不会共通。建议固定用'+br+'（可「添加到'+(isIOS?'主屏幕':'桌面')+'」）作为唯一入口。',
           [
             {text:'取消',cls:'soft',fn:function(){ res({ok:false,msg:'已取消'}); }},
-            {text:'复制网址',fn:function(){ asCopyUrl(); res({ok:false,msg:'网址已复制，请到 Safari 打开'}); }},
+            {text:'复制网址',fn:function(){ asCopyUrl(); res({ok:false,msg:'网址已复制，请到'+tip}); }},
             {text:'仍要尝试下载',fn:function(){ asDoDownload(name,buf).then(res); }}
           ]);
       });
@@ -910,7 +911,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   function asExport(){
     if(asExporting) return Promise.resolve({ok:false,msg:'正在保存，请先完成系统面板'});
     var name=asExportName(state.year), buf=D.buildYearXlsx(state.year), file=null;
-    if(asIOSWechat()) return asDownload(name,buf);
+    if(asWechat()) return asDownload(name,buf);
     try{ file=new File([buf],name,{type:XLSX_MIME}); }catch(err){}
     if(asMode()==='share' && asCaps.share && file){
       try{
@@ -934,25 +935,31 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     return asDownload(name,buf);
   }
   function renderAuto(){
-    var c=asCfg(), m=asMode(), iw=asIOSWechat(), g=$('iosGuide');
+    var c=asCfg(), m=asMode(), iw=asWechat(), g=$('iosGuide');
     if(g){
       g.style.display=iw?'block':'none';
-      if(iw) $('iosGuideText').innerHTML='微信内置浏览器不能自由选存储位置。请点右上角「···」→「在 Safari 中打开」，再用「选择文件夹 / 保存位置」在系统「存储到文件」里自选目录并改名；Safari 会记住上次目录，下次自动寻址。<br><b>微信与 Safari 的数据互相独立</b>，建议 iPhone 固定用 Safari（可添加到主屏幕）作为唯一入口。';
+      if(iw) $('iosGuideText').innerHTML=(asCaps.ios
+        ? '微信内置浏览器不能自由选存储位置。请点右上角「···」→「在 Safari 中打开」，再用「选择文件夹 / 保存位置」在系统「存储到文件」里自选目录并改名；Safari 会记住上次目录，下次自动寻址。<br><b>微信与 Safari 的数据互相独立</b>，建议 iPhone 固定用 Safari（可添加到主屏幕）作为唯一入口。'
+        : '微信内置浏览器不能自由选存储位置（会误报文件选择器错误）。请点右上角「···」→「在浏览器中打开」，再用「选择文件夹」在系统文件管理器里自选目录并改名；系统浏览器会记住上次位置，下次自动寻址。<br><b>微信与系统浏览器的数据互相独立</b>，建议固定用系统浏览器（可添加到桌面）作为唯一入口。');
+      if($('copyUrl')) $('copyUrl').textContent='复制网址（到'+(asCaps.ios?' Safari':'浏览器')+'打开）';
     }
     $('autoToggle').checked=!!(c.enabled && (m==='auto'?c.fileName:true));
     $('asMode').textContent='当前保存方式：'+asModeName(m)+(c.mode?'（手动指定）':'（自动识别）')
       +(asCaps.ios?'　·　iPhone / iPad':'');
     if(m==='auto'){
-      $('autoFolder').textContent=c.fileName?('已选择：'+c.fileName):'浏览器下载目录（未选择文件夹）';
+      var fnShow=asPlainName(c.fileName);
+      $('autoFolder').textContent=c.fileName?('已选择：'+fnShow):'浏览器下载目录（未选择文件夹）';
+      $('autoFolder').title=fnShow;
       $('folderLabelRow').style.display='none';
-      $('asFolderHint').textContent='点「选择文件夹」打开系统文件管理器：选目录、底部可改文件名，确认后一直有效；下次打开会自动寻址并续写。';
+      $('asFolderHint').textContent='点「选择文件夹」打开系统文件管理器：选目录、底部可改文件名，确认后一直有效；下次打开会自动寻址并续写。若要改文件名：改完点「保存」，再点一次「选择文件夹」选同名文件即生效。';
       $('chooseFolder').textContent='选择文件夹';
     }else{
       $('autoFolder').textContent=c.folderLabel?('上次保存位置：'+c.folderLabel):'尚未记录保存位置';
+      $('autoFolder').title=c.folderLabel||'';
       $('folderLabelRow').style.display='block';
       if(document.activeElement!==$('folderLabel')) $('folderLabel').value=c.folderLabel;
       $('asFolderHint').textContent = iw
-        ? '当前在微信里：点「选择文件夹 / 保存位置」会给出换 Safari 的引导；也可先按上方按钮复制网址。'
+        ? ('当前在微信里：点「选择文件夹 / 保存位置」会给出换'+asWechatTip()+'的引导；也可先按上方按钮复制网址。')
         : (m==='share')
           ? (asCaps.ios
               ? '点「选择文件夹 / 保存位置」→ 系统面板选「存储到文件」，可自选 iCloud 云盘 / 我的 iPhone 的目录并改文件名；Safari 记住上次目录，位置名称也记在下面，下次自动对上。'
@@ -976,7 +983,7 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
       }
     }
     st.textContent = iw
-      ? ('微信内置浏览器不能保存位置：请换 Safari 打开本页（上方有「复制网址」）'
+      ? ('微信内置浏览器不能保存位置：请点右上角「···」→「'+asWechatTip()+'」（上方有「复制网址」）'
          +(c.lastTime?('　·　'+c.lastMsg+' '+c.lastTime):''))
       : ((c.lastTime?(c.lastMsg+' · '+c.lastTime):'尚未生成，有数据变化时自动生成')
          +(asNeedReauth?'（需重新授权）':'')
@@ -994,11 +1001,12 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
             : '开启后，每次打卡、修改、删除记录都会自动新建一份快照，只保留最近 3 份、更早的自动删除。');
     }
     st.style.color=c.lastOk&&!asNeedReauth?'':'var(--danger)';
-    $('autoPath').textContent=(c.lastOk&&(c.fileName||c.folderLabel))?('当前文件：'+asFileName(state.year)):'';
+    $('autoPath').textContent=(c.lastOk&&(c.fileName||c.folderLabel))
+      ? ('当前文件：'+(m==='auto'&&c.fileName?asPlainName(c.fileName):asFileName(state.year))) : '';
     $('syncNow').textContent=(m==='auto')?'立即更新一次':(iosShare?'保存到文件（导出新快照）':'保存到文件 / 立即更新一次');
     $('exportInfo').textContent = asIosNamed()
       ? ('本次将生成 '+asExportName(state.year)+'（含 13 个工作表）。浏览器内会自动保留最近 3 份快照；iPhone 系统只能另存新文件，无法覆盖或删除「文件」App 里的旧表，旧快照需手动删除。')
-      : ('将生成 '+asFileName(state.year)+'（含 13 个工作表）。');
+      : ('将生成 '+(m==='auto'&&c.fileName?asPlainName(c.fileName):asFileName(state.year))+'（含 13 个工作表）。');
     renderSnaps();
     if(typeof renderDevice==='function') renderDevice();
   }
@@ -1051,21 +1059,40 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
     asSet({iosAutoShare:on}); renderAuto();
     toast(on?'已开启：每次打卡后自动弹出存储面板（会新增快照）':'已关闭：打卡后自动保存浏览器内 Excel（只留 3 份），不弹面板');
   };
+  function asPickErr(err){
+    var msg=String((err&&(err.message||err.name))||err||'未知错误');
+    if(msg.length>150) msg=msg.slice(0,150)+'…';
+    var hasShare=!!(asCaps&&asCaps.share);
+    dialog('无法打开文件夹选择器',
+      '这个浏览器没有开放可写入的文件夹选择器，无法记住文件夹（微信内置浏览器常见）。<br><b>'+esc(msg)+'</b><br><br>建议改用「'+(hasShare?'保存到文件':'下载到文件')+'」，或点右上角「···」在系统浏览器中打开本页后再试。',
+      [
+        {text:'知道了',cls:'soft'},
+        {text:'复制网址',fn:function(){ asCopyUrl(); return false; }},
+        {text:hasShare?'改用保存到文件':'改用下载到文件',fn:function(){
+          var m=hasShare?'share':'download';
+          asClearHandle();
+          asSet({mode:m,enabled:true,fileName:''});
+          renderAuto(); toast('已切换为「'+asModeName(m)+'」，请再点一次「选择文件夹 / 保存位置」');
+          return false;
+        }}
+      ]);
+  }
   $('chooseFolder').onclick=function(){
     var c=asCfg();
     if(asMode()==='auto'){
-      if(!window.showSaveFilePicker){
-        dialog('当前浏览器不支持','这个浏览器无法记住文件夹自动写入。<br>可点「更改保存方式」换用「保存到文件 / 下载到文件」。',[
-          {text:'知道了'},{text:'更改保存方式',fn:function(){ setTimeout(asPickMode,200); return false; }}
-        ]);
+      if(typeof window.showSaveFilePicker!=='function'){
+        asPickErr(new Error('当前浏览器没有 showSaveFilePicker'));
         return;
       }
       var opts={ suggestedName:asFileName(state.year),
         types:[{ description:'Excel 表格', accept:{'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':['.xlsx']} }] };
-      window.showSaveFilePicker(opts).then(function(h){
+      var picker;
+      try{ picker=window.showSaveFilePicker(opts); }catch(err){ asPickErr(err); return; }
+      if(!picker || typeof picker.then!=='function'){ asPickErr(new Error('浏览器未返回文件句柄')); return; }
+      picker.then(function(h){
         // 假支持识别：部分浏览器返回的是上传文件而非可写句柄（华为浏览器 showDirectoryPicker 即如此）
         if(!h || typeof h.createWritable!=='function'){
-          var m=asCaps.share?'share':'download';
+          var m=(asCaps&&asCaps.share)?'share':'download';
           asSet({mode:m,enabled:true,fileName:''}); renderAuto();
           dialog('已自动切换保存方式',
             '这个浏览器的「选择文件夹」实际是上传文件，无法自动写入。<br>已切换为「'+asModeName(m)+'」：再点一次「选择文件夹」即可自由选位置和改文件名。',
@@ -1073,11 +1100,11 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
           return null;
         }
         return asSaveHandle(h).then(function(){
-          asSet({fileName:h.name,enabled:true,lastOk:true,lastMsg:'已选择保存位置',lastTime:asNow()});
-          renderAuto(); toast('已选择：'+h.name);
+          asSet({fileName:asPlainName(h.name),enabled:true,lastOk:true,lastMsg:'已选择保存位置',lastTime:asNow()});
+          renderAuto(); toast('保存成功');
           return asSync(true);
         });
-      }).catch(function(err){ if(!err||err.name!=='AbortError') toast('选择失败：'+((err&&err.message)||err)); });
+      }).catch(function(err){ if(!err||err.name!=='AbortError') asPickErr(err); });
     }else{
       // 非 auto 档：「选择文件夹」即打开系统保存面板，自由选位置/改名
       asExport().then(function(r){ if(r&&r.ok) toast(c.folderLabel?('请存到「'+c.folderLabel+'」'):'已打开保存面板'); });
@@ -1092,31 +1119,29 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   $('saveFolderLabel').onclick=function(){
     var n=($('folderLabel').value||'').trim();
     asSet({folderLabel:n}); renderAuto();
-    toast(n?('位置名称已记为「'+n+'」'):'已清空位置名称');
+    toast('保存成功');
   };
   $('saveBase').onclick=function(){
     var n=($('autoBase').value||'').trim();
     if(!n){ toast('文件名不能为空'); return; }
     if(/[\\/:*?"<>|]/.test(n)){ toast('文件名不能包含 \\ / : * ? " < > |'); return; }
     asSet({baseName:n}); renderAuto();
-    toast(asMode()==='auto'
-      ? '文件名已改为 '+n+'_年份.xlsx；再点一次「选择文件夹」应用到已保存的表格'
-      : (asIosNamed()
-          ? '文件名前缀已改为 '+n+'（iPhone 导出为 '+n+'_年份_日期-时间.xlsx）'
-          : '文件名已改为 '+n+'_年份.xlsx，下次保存即生效'));
+    toast('保存成功');
     if(asMode()!=='auto') asMirror().then(function(){ renderSnaps(); });
   };
   $('syncNow').onclick=function(){
-    if(asMode()==='auto') asSync(true).then(function(r){ if(r&&r.ok) toast('已更新 '+(r.name||asFileName(state.year))); });
+    if(asMode()==='auto') asSync(true).then(function(r){ if(r&&r.ok) toast('保存成功'); });
     else { asMirror().then(function(){ renderSnaps(); }); asExport().then(function(r){ if(r&&r.ok) toast('已保存到所选位置'); }); }
   };
   function asPickMode(){
     var cur=asMode(), acts=[{text:'取消',cls:'soft'}];
-    if(!asCaps.ios) acts.push({text:'自动写入',fn:function(){ asSet({mode:'auto',enabled:true}); renderAuto(); toast('已切换为自动写入'); return false; }});
-    if(asCaps.share) acts.push({text:'保存到文件',fn:function(){ asSet({mode:'share',enabled:true}); renderAuto(); toast('已切换为保存到文件'); return false; }});
+    if(!asCaps.ios && asCaps.save && !asWechat()) acts.push({text:'自动写入',fn:function(){ asSet({mode:'auto',enabled:true}); renderAuto(); toast('已切换为自动写入'); return false; }});
+    if(asCaps.share && !asWechat()) acts.push({text:'保存到文件',fn:function(){ asSet({mode:'share',enabled:true}); renderAuto(); toast('已切换为保存到文件'); return false; }});
     acts.push({text:'下载到文件',fn:function(){ asSet({mode:'download',enabled:true}); renderAuto(); toast('已切换为下载到文件'); return false; }});
     dialog('更改保存方式',
-      '当前：<b>'+asModeName(cur)+'</b><br><br>'+(asCaps.ios?'iPhone / iPad 的系统不提供网页文件选择器，无法自动写入指定文件夹；请用「保存到文件」在系统面板里自选目录和改名（Safari 会记住上次目录）。<br>':'自动写入：可选文件夹、记住位置并每次自动写入（需浏览器支持）。<br>')
+      '当前：<b>'+asModeName(cur)+'</b><br><br>'+(asWechat()?'当前是微信内置浏览器：文件选择器与分享面板都不可靠，建议点右上角「···」→「'+asWechatTip()+'」后再设置保存位置。<br>'
+        :(asCaps.ios?'iPhone / iPad 的系统不提供网页文件选择器，无法自动写入指定文件夹；请用「保存到文件」在系统面板里自选目录和改名（Safari 会记住上次目录）。<br>'
+        :'自动写入：可选文件夹、记住位置并每次自动写入（需浏览器支持）。<br>'))
       +'保存到文件：弹出系统面板，在「存储到文件」里自由选目录和改名。<br>下载到文件：兼容性最好，部分浏览器会弹「选择路径」可自选目录。', acts);
   }
   $('changeMode').onclick=asPickMode;
@@ -1125,10 +1150,10 @@ nav.tabs button.on{color:var(--primary);font-weight:600}
   // ---------- 设备与配置：可见化、改名、档案列表、配置导入导出 ----------
   function renderDevice(){
     var d=asDevice(), p=asProfiles(), capsMode=asCaps?asCaps.mode:'auto';
-    $('devInfo').innerHTML='当前设备：<b>'+esc(d.name||d.platform)+'</b>　标识 '+esc(String(d.id).slice(0,8))+'　版本 v10'
+    $('devInfo').innerHTML='当前设备：<b>'+esc(d.name||d.platform)+'</b>　标识 '+esc(String(d.id).slice(0,8))+'　版本 v12'
       +'<br>平台：'+esc(d.platform)+'　保存方式：'+esc(asModeName(asMode()))
       +'<br><span style="font-size:11px">下次打开由「同一网址 + 本浏览器本地存储」自动认出这套配置。</span>'
-      +(asIOSWechat()?'<br><span style="font-size:11px;color:var(--danger)">当前是微信内置浏览器：换 Safari 后属于另一套设备档案，记录与配置不共通。</span>':'');
+      +(asWechat()?'<br><span style="font-size:11px;color:var(--danger)">当前是微信内置浏览器：换'+asWechatTip()+'后属于另一套设备档案，记录与配置不共通。</span>':'');
     if(document.activeElement!==$('devName')) $('devName').value=d.name||'';
     var ks=Object.keys(p);
     if(!ks.length){ $('devProfiles').textContent='（暂无档案，改动一次配置后自动生成）'; return; }
